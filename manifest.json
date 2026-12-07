@@ -1,0 +1,10 @@
+{
+  "name": "EuroBudget Famiglia 2026",
+  "short_name": "EuroBudget",
+  "description": "Gestione bilancio familiare moderno con SQLite, compatibilità .bud e sincronizzazione Google Drive",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#2563eb",
+  "icons": []
+}

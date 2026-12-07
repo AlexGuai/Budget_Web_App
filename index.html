@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EuroBudget Web 2026 — Famiglia Guaitini</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span>💶 EuroBudget Web</span>
+      <span class="badge">SQLite + .BUD</span>
+    </div>
+
+    <nav class="nav-tabs">
+      <button class="nav-tab active" data-view="day">📅 Conti del Giorno</button>
+      <button class="nav-tab" data-view="compute">📊 Calcoli & Grafici <kbd>Ctrl+K</kbd></button>
+      <button class="nav-tab" data-view="base">🏦 Dati di Base</button>
+      <button class="nav-tab" data-view="sync">☁️ Drive & Import/Export</button>
+    </nav>
+
+    <div class="topbar-right">
+      <span id="dbStatusBadge"><span class="status-dot"></span>Caricamento DB...</span>
+      <span id="liveClock">--:--:--</span>
+      <button class="btn btn-sm" id="btnShowShortcuts">⌨️ Scorciatoie</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== VIEW 1: CONTI DEL GIORNO ==================== -->
+    <section id="view-day" class="view active">
+      <div class="kpi-strip">
+        <div class="kpi">
+          <div class="kpi-label">Saldo Oggi (<span id="kpiAccLabel">Tutte le risorse</span>)</div>
+          <div class="kpi-val" id="kpiSaldoOggi">0,00 €</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Entrate Mese</div>
+          <div class="kpi-val pos" id="kpiEntMese">0,00 €</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Uscite Mese</div>
+          <div class="kpi-val neg" id="kpiUscMese">0,00 €</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Saldo Fine Anno</div>
+          <div class="kpi-val" id="kpiSaldoFineAnno">0,00 €</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- LEFT: NUOVO MOVIMENTO -->
+        <div class="card">
+          <h2>
+            <span>➕ Nuovo Movimento</span>
+            <span style="font-size:0.75rem;color:var(--muted)">
+              <kbd>Ctrl+E</kbd> Entrata · <kbd>Ctrl+R</kbd> Uscita · <kbd>Ctrl+S</kbd> Scrivi
+            </span>
+          </h2>
+
+          <div class="radio-group">
+            <button type="button" class="radio-pill active-out" id="pillOut" data-mode="out">➖ Uscita</button>
+            <button type="button" class="radio-pill" id="pillIn" data-mode="in">➕ Entrata</button>
+            <button type="button" class="radio-pill" id="pillXfer" data-mode="xfer">🔁 Giroconto / Carta</button>
+          </div>
+
+          <div class="form-row">
+            <label>
+              Importo (€) <kbd>Ctrl+D</kbd> · <kbd>F1/F2</kbd> ₤↔€
+              <input type="text" id="txAmount" inputmode="decimal" placeholder="es. 45.50" autocomplete="off" />
+            </label>
+            <label>
+              Categoria
+              <input type="text" id="txCategory" list="categoryDatalist" placeholder="Scegli o scrivi..." />
+              <datalist id="categoryDatalist"></datalist>
+            </label>
+          </div>
+
+          <div class="form-row">
+            <label>
+              Motivo / Descrizione
+              <input type="text" id="txDesc" placeholder="es. Spesa Esselunga / Bolletta Octopus" />
+            </label>
+          </div>
+
+          <div class="form-row" id="rowOutAcc">
+            <label>
+              Esce da <kbd>Alt+W</kbd>
+              <select id="txFromAcc"></select>
+            </label>
+            <label>
+              Data Uscita
+              <input type="date" id="txOutDate" />
+            </label>
+          </div>
+
+          <div class="form-row" id="rowInAcc">
+            <label>
+              Entra in <kbd>Ctrl+Q</kbd>
+              <select id="txToAcc"></select>
+            </label>
+            <label>
+              Data Entrata
+              <input type="date" id="txInDate" />
+            </label>
+          </div>
+
+          <div class="form-row">
+            <label>
+              Link Scontrino / PDF Google Drive (opzionale)
+              <input type="url" id="txReceiptUrl" placeholder="https://drive.google.com/..." />
+            </label>
+          </div>
+
+          <div class="btn-row" style="margin-top:10px">
+            <button class="btn btn-primary" id="btnWriteTx">💾 Scrivi <kbd>Ctrl+S</kbd></button>
+            <button class="btn" id="btnClearTx">✖ Annulla <kbd>Ctrl+A</kbd></button>
+          </div>
+        </div>
+
+        <!-- RIGHT: MOVIMENTI DEL GIORNO & INDICATORI -->
+        <div class="card">
+          <h2>
+            <span>📋 Movimenti del Giorno</span>
+            <span id="dayNoteIndicator" style="font-size:0.78rem;color:var(--amber)"></span>
+          </h2>
+
+          <div class="day-nav">
+            <button class="btn btn-sm" id="btnPrevDay" title="Giorno precedente (Ctrl+Su)">⬅️</button>
+            <input type="date" id="dayPicker" title="Data (Ctrl+G)" />
+            <button class="btn btn-sm" id="btnNextDay" title="Giorno successivo (Ctrl+Giù)">➡️</button>
+            <button class="btn btn-sm" id="btnGoToday">Oggi</button>
+            <span class="weekday-chip" id="weekdayLabel">—</span>
+            <button class="btn btn-sm" id="btnDayNotes" style="margin-left:auto">📝 Note <kbd>Alt+N</kbd></button>
+          </div>
+
+          <div class="form-row" style="margin-bottom:12px">
+            <label>
+              Risorsa (per indicatori)
+              <select id="dayMetricAcc"></select>
+            </label>
+            <label>
+              Indicatore originale (20 metriche)
+              <select id="dayMetricType">
+                <option value="saldoInAnno">Saldo inizio anno</option>
+                <option value="saldoIniMese">Saldo inizio mese</option>
+                <option value="saldoOggi" selected>Saldo oggi</option>
+                <option value="saldoFinMese">Saldo fine mese</option>
+                <option value="saldoFinAnno">Saldo fine anno</option>
+                <option value="entIniAnno">Entrate da inizio anno</option>
+                <option value="entIniMese">Entrate da inizio mese</option>
+                <option value="entOggi">Entrate di oggi</option>
+                <option value="entFinMese">Entrate del mese</option>
+                <option value="entFinAnno">Entrate dell'anno</option>
+                <option value="uscIniAnno">Uscite da inizio anno</option>
+                <option value="uscIniMese">Uscite da inizio mese</option>
+                <option value="uscOggi">Uscite di oggi</option>
+                <option value="uscFinMese">Uscite del mese</option>
+                <option value="uscFinAnno">Uscite dell'anno</option>
+                <option value="gainIniAnno">Guadagno da inizio anno</option>
+                <option value="gainIniMese">Guadagno da inizio mese</option>
+                <option value="gainOggi">Guadagno di oggi</option>
+                <option value="gainFinMese">Guadagno del mese</option>
+                <option value="gainFinAnno">Guadagno dell'anno</option>
+              </select>
+            </label>
+            <label>
+              Valore <kbd>F3/F4</kbd> ₤↔€
+              <input type="text" id="dayMetricResult" readonly style="font-weight:700;text-align:right" />
+            </label>
+          </div>
+
+          <div style="overflow-x:auto; max-height: 290px; overflow-y:auto;">
+            <table class="tx-table" id="dayTxTable" tabindex="0">
+              <thead>
+                <tr>
+                  <th>Risorsa</th>
+                  <th class="num">Importo</th>
+                  <th>Motivo</th>
+                  <th>Categoria</th>
+                </tr>
+              </thead>
+              <tbody id="dayTxBody"></tbody>
+            </table>
+          </div>
+
+          <div class="btn-row" style="margin-top:12px; justify-content:space-between;">
+            <div class="btn-row">
+              <button class="btn btn-sm" id="btnCopyTx">📋 Copia nel form <kbd>Ctrl+Invio</kbd></button>
+              <button class="btn btn-sm" id="btnReplaceTx">✏️ Modifica/Sostituisci <kbd>Ctrl+Alt+Invio</kbd></button>
+              <button class="btn btn-sm btn-success" id="btnPushTxNotion">📤 Invia a Notion</button>
+              <button class="btn btn-sm btn-danger" id="btnDeleteTx">🗑️ Cancella <kbd>Ctrl+Canc</kbd></button>
+            </div>
+            <span id="dayTxCount" style="font-size:0.8rem;color:var(--muted)">0 movimenti</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- VISIBILITÀ RISORSE (F5 - F9) -->
+      <div class="card">
+        <h3>
+          <span>👁️ Visibilità Risorse nei Movimenti <kbd>Alt+T</kbd></span>
+          <span class="btn-row">
+            <button class="btn btn-sm" id="btnVisF5">Sel. non visibili <kbd>F5</kbd></button>
+            <button class="btn btn-sm" id="btnVisF6">Solo sel. non visibili <kbd>F6</kbd></button>
+            <button class="btn btn-sm" id="btnVisF7">Sel. visibili <kbd>F7</kbd></button>
+            <button class="btn btn-sm" id="btnVisF8">Solo sel. visibili <kbd>F8</kbd></button>
+            <button class="btn btn-sm btn-primary" id="btnVisF9">Tutte visibili <kbd>F9</kbd></button>
+          </span>
+        </h3>
+        <div class="vis-list" id="visList"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: CALCOLI & GRAFICI ==================== -->
+    <section id="view-compute" class="view">
+      <div class="card">
+        <h2>📊 Filtri Calcoli & Analisi</h2>
+        <div class="form-row">
+          <label>Dal <kbd>Ctrl+D</kbd><input type="date" id="cmpFrom" /></label>
+          <label>Al <kbd>Ctrl+A</kbd><input type="date" id="cmpTo" /></label>
+          <label>Risorsa<select id="cmpAcc"></select></label>
+          <label>Categoria<select id="cmpCat"></select></label>
+          <label>Cerca testo nel motivo<input type="text" id="cmpSearch" placeholder="es. Octopus, Pianella..." /></label>
+        </div>
+        <div class="btn-row" style="justify-content:space-between;">
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btnRunCompute">⚡ Calcola <kbd>Alt+W</kbd></button>
+            <button class="btn" id="btnClearCompute">🧹 Pulisci</button>
+            <button class="btn btn-sm" id="btnPreset2026">Anno 2026</button>
+            <button class="btn btn-sm" id="btnPreset2025">Anno 2025</button>
+            <button class="btn btn-sm" id="btnPresetAll">Storico 2001–2026</button>
+          </div>
+          <label style="flex-direction:row;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" id="cmpHideZeroGain" /> Nascondi guadagno nullo
+          </label>
+        </div>
+      </div>
+
+      <div class="kpi-strip">
+        <div class="kpi"><div class="kpi-label">Entrate Periodo</div><div class="kpi-val pos" id="cmpTotInc">0,00 €</div></div>
+        <div class="kpi"><div class="kpi-label">Uscite Periodo</div><div class="kpi-val neg" id="cmpTotExp">0,00 €</div></div>
+        <div class="kpi"><div class="kpi-label">Guadagno Netto</div><div class="kpi-val" id="cmpTotGain">0,00 €</div></div>
+        <div class="kpi"><div class="kpi-label">Movimenti Trovati</div><div class="kpi-val" id="cmpTotCount">0</div></div>
+      </div>
+
+      <div class="charts-grid">
+        <div class="card">
+          <h3>📈 Andamento Mensile (Entrate vs Uscite)</h3>
+          <canvas id="chartMonthly" height="120"></canvas>
+        </div>
+        <div class="card">
+          <h3>🍩 Top 8 Categorie di Spesa</h3>
+          <canvas id="chartCategories" height="120"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>📋 Risultati per Categoria</span>
+          <span style="font-size:0.76rem;color:var(--muted)">Clicca intestazione o premi <kbd>F1</kbd>–<kbd>F5</kbd> per ordinare</span>
+        </h3>
+        <div style="overflow-x:auto; max-height: 420px; overflow-y:auto;">
+          <table class="tx-table">
+            <thead>
+              <tr>
+                <th data-sort="accountName">Risorsa <kbd>F1</kbd></th>
+                <th data-sort="category">Categoria <kbd>F2</kbd></th>
+                <th class="num" data-sort="gainCents">Guadagno <kbd>F3</kbd></th>
+                <th class="num" data-sort="incomeCents">Entrate <kbd>F4</kbd></th>
+                <th class="num" data-sort="expenseCents">Uscite <kbd>F5</kbd></th>
+                <th class="num">N.</th>
+              </tr>
+            </thead>
+            <tbody id="cmpBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: DATI DI BASE ==================== -->
+    <section id="view-base" class="view">
+      <div class="grid-2">
+        <div class="card">
+          <h2>🏦 Conti / Risorse Familiari</h2>
+          <div style="overflow-x:auto;">
+            <table class="tx-table">
+              <thead>
+                <tr><th>ID</th><th>Nome Risorsa</th><th>Stato</th><th class="num">Saldo Fine 2026</th></tr>
+              </thead>
+              <tbody id="baseAccBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 id="baseFormTitle">✏️ Modifica / Nuova Risorsa</h2>
+          <input type="hidden" id="baseAccId" />
+          <div class="form-row">
+            <label>Nome Risorsa<input type="text" id="baseAccName" placeholder="es. BPER Famiglia" /></label>
+          </div>
+          <div class="form-row">
+            <label>Data Apertura<input type="date" id="baseAccOpen" /></label>
+            <label>Data Chiusura<input type="date" id="baseAccClose" /></label>
+          </div>
+          <div class="form-row">
+            <label>Note / IBAN / Intestatari<textarea id="baseAccNotes" rows="3"></textarea></label>
+          </div>
+          <div class="btn-row" style="margin-bottom:14px">
+            <button class="btn btn-primary" id="btnSaveAcc">💾 Salva Risorsa</button>
+            <button class="btn" id="btnNewAcc">➕ Nuova Risorsa</button>
+            <button class="btn btn-danger" id="btnDelAcc">🗑️ Elimina</button>
+          </div>
+
+          <hr style="border:none;border-top:1px solid var(--border);margin:14px 0" />
+          <h3>📅 Saldo Inizio Anno</h3>
+          <div class="form-row">
+            <label>Anno<input type="number" id="baseSnapYear" value="2026" min="1990" max="2099" /></label>
+            <label>Saldo Inizio Anno (€)<input type="text" id="baseSnapAmount" placeholder="0.00" /></label>
+          </div>
+          <button class="btn btn-sm btn-success" id="btnSaveSnap">Aggiorna Saldo Anno</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: GOOGLE DRIVE SYNC & IMPORT/EXPORT ==================== -->
+    <section id="view-sync" class="view">
+      <div class="grid-2">
+        <div class="card">
+          <h2>☁️ Google Drive Sync (OAuth2 Sicuro)</h2>
+          <p style="font-size:0.86rem;color:var(--muted);margin-top:0">
+            Si autentica con il tuo account Google e sincronizza <strong>solo</strong> il file <code>family_budget.sqlite</code> dentro <code>Famiglia_Archivio/02_Finanze_e_Pagamenti</code>, con blocco automatico in caso di modifiche concorrenti.
+          </p>
+
+          <div class="form-row">
+            <label>
+              Google OAuth Client ID (Web Application)
+              <input type="text" id="drvClientId" placeholder="xxxx.apps.googleusercontent.com" />
+            </label>
+          </div>
+          <div class="form-row">
+            <label>
+              ID Cartella Google Drive (preimpostato su 02_Finanze_e_Pagamenti)
+              <input type="text" id="drvFolderId" />
+            </label>
+            <label>
+              Nome File Database
+              <input type="text" id="drvFileName" value="family_budget.sqlite" />
+            </label>
+          </div>
+
+          <div class="btn-row" style="margin-top:10px">
+            <button class="btn" id="btnSaveDriveCfg">💾 Salva Config</button>
+            <button class="btn btn-primary" id="btnDriveLogin">🔐 Accedi con Google</button>
+            <button class="btn btn-sm" id="btnDriveLogout" style="display:none">Esci</button>
+          </div>
+
+          <div id="driveAuthStatus" style="margin-top:12px;font-size:0.85rem;color:var(--muted)">Non connesso a Google Drive.</div>
+
+          <div class="btn-row" style="margin-top:14px">
+            <button class="btn btn-success" id="btnDrivePull" disabled>⬇️ Carica DB da Drive</button>
+            <button class="btn btn-primary" id="btnDrivePush" disabled>⬆️ Salva DB su Drive</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>📦 Import / Export (100% Retrocompatibile .BUD)</h2>
+          <p style="font-size:0.86rem;color:var(--muted);margin-top:0">
+            Importa l'intera cartella <code>budget</code> di tuo babbo (tutti i file <code>.bud</code> + <code>basedata.dat</code> + <code>Categ.dat</code>) in un clic, oppure esporta il DB SQLite o i file <code>.bud</code> classici!
+          </p>
+
+          <div class="btn-row" style="margin-bottom:14px">
+            <label class="btn btn-primary" style="flex-direction:row;color:#fff;cursor:pointer;">
+              📂 Importa Cartella .BUD (2001–2027)
+              <input type="file" id="inputImportBudFolder" webkitdirectory directory multiple style="display:none" />
+            </label>
+            <label class="btn" style="flex-direction:row;color:var(--text);cursor:pointer;">
+              🗄️ Apri file .sqlite
+              <input type="file" id="inputImportSqlite" accept=".sqlite,.db" style="display:none" />
+            </label>
+          </div>
+
+          <div class="btn-row" style="margin-bottom:14px">
+            <button class="btn btn-success" id="btnExportSqlite">⬇️ Scarica family_budget.sqlite</button>
+            <button class="btn" id="btnExportLegacy2026">📤 Esporta 2026.bud + basedata.dat</button>
+          </div>
+
+          <div id="importLog" style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:0.82rem;color:var(--muted);min-height:90px;white-space:pre-wrap;">Pronto per importare la cartella budget o un file SQLite.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>📝 Notion Sync (Aggiorna Bilancio & Pagamenti su Hub Famiglia)</h2>
+        <p style="font-size:0.86rem;color:var(--muted);margin-top:0">
+          Usa il proxy locale integrato in <code>start_server.ps1</code> per aggiornare la pagina <strong>Bilancio &amp; Storico Spese Famiglia</strong> e inviare singoli pagamenti/bollette al database <strong>Pagamenti, Scadenze &amp; Documenti</strong> (ID già precompilati!).
+        </p>
+        <div class="form-row">
+          <label>
+            Notion Internal Integration Token (<code>ntn_...</code> o <code>secret_...</code>)
+            <input type="password" id="notionToken" placeholder="Incolla il token creato su notion.so/my-integrations" />
+          </label>
+          <label>
+            ID Pagina Bilancio Notion
+            <input type="text" id="notionSummaryId" />
+          </label>
+          <label>
+            ID Database Pagamenti Notion
+            <input type="text" id="notionPaymentsDb" />
+          </label>
+        </div>
+        <div class="btn-row" style="margin-top:10px">
+          <button class="btn" id="btnSaveNotionCfg">💾 Salva Config Notion</button>
+          <button class="btn btn-primary" id="btnNotionSyncSummary">🔄 Aggiorna Bilancio su Notion</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL NOTE DEL GIORNO -->
+  <div class="modal-backdrop" id="modalNotes">
+    <div class="modal">
+      <h2 id="modalNotesTitle">📝 Note del Giorno</h2>
+      <textarea id="modalNotesText" rows="8" style="width:100%" placeholder="Scrivi qui gli appunti del giorno..."></textarea>
+      <div class="btn-row" style="margin-top:12px;justify-content:flex-end;">
+        <button class="btn" id="btnCloseNotes">Annulla (Esc)</button>
+        <button class="btn btn-primary" id="btnSaveNotes">💾 Salva Note</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL SCORCIATOIE -->
+  <div class="modal-backdrop" id="modalShortcuts">
+    <div class="modal">
+      <h2>⌨️ Scorciatoie da Tastiera (Compatibili con EuroBudget)</h2>
+      <p style="font-size:0.84rem;color:var(--muted)">
+        Sono mantenute le scorciatoie originali di <code>BUDGET_2023</code>. Per i tasti riservati dai browser (come <code>Ctrl+W/N/T/R</code>), sono disponibili anche le varianti con <code>Alt</code> (oppure installando l'app come PWA).
+      </p>
+      <table class="tx-table">
+        <thead><tr><th>Tasto</th><th>Azione (Conti del Giorno)</th></tr></thead>
+        <tbody>
+          <tr><td><kbd>Ctrl+E</kbd> / <kbd>Alt+E</kbd></td><td>Seleziona <b>Entrata</b> e vai a Importo</td></tr>
+          <tr><td><kbd>Ctrl+R</kbd> / <kbd>Alt+R</kbd></td><td>Seleziona <b>Uscita</b> e vai a Importo</td></tr>
+          <tr><td><kbd>Ctrl+D</kbd></td><td>Focus su <b>Importo</b></td></tr>
+          <tr><td><kbd>Ctrl+Q</kbd> / <kbd>Alt+Q</kbd></td><td>Focus su <b>Entra in</b></td></tr>
+          <tr><td><kbd>Alt+W</kbd></td><td>Focus su <b>Esce da</b></td></tr>
+          <tr><td><kbd>Ctrl+S</kbd></td><td><b>Scrivi</b> movimento</td></tr>
+          <tr><td><kbd>Ctrl+A</kbd></td><td><b>Annulla</b> / pulisci form</td></tr>
+          <tr><td><kbd>Ctrl+↑</kbd> / <kbd>Ctrl+↓</kbd></td><td>Giorno precedente / Giorno successivo</td></tr>
+          <tr><td><kbd>Ctrl+G</kbd></td><td>Focus su <b>Data</b> del giorno</td></tr>
+          <tr><td><kbd>Ctrl+F</kbd></td><td>Focus sulla <b>lista movimenti</b></td></tr>
+          <tr><td><kbd>Ctrl+Invio</kbd></td><td>Copia movimento selezionato nel form</td></tr>
+          <tr><td><kbd>Ctrl+Alt+Invio</kbd></td><td>Copia nel form e cancella (sostituzione veloce)</td></tr>
+          <tr><td><kbd>Ctrl+Canc</kbd></td><td>Cancella movimento selezionato</td></tr>
+          <tr><td><kbd>Alt+N</kbd></td><td>Apri <b>Note del giorno</b></td></tr>
+          <tr><td><kbd>Ctrl+K</kbd></td><td>Apri <b>Calcoli & Grafici</b></td></tr>
+          <tr><td><kbd>F1</kbd> / <kbd>F2</kbd></td><td>Converti Importo Lire → Euro / Euro → Lire</td></tr>
+          <tr><td><kbd>F3</kbd> / <kbd>F4</kbd></td><td>Converti Saldo Lire → Euro / Euro → Lire</td></tr>
+          <tr><td><kbd>F5</kbd> – <kbd>F9</kbd></td><td>Visibilità risorse (come nell'app originale)</td></tr>
+        </tbody>
+      </table>
+      <div class="btn-row" style="margin-top:14px;justify-content:flex-end;">
+        <button class="btn btn-primary" id="btnCloseShortcuts">Chiudi</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

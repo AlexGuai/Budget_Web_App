@@ -1,0 +1,14 @@
+# Dati finanziari locali e database (MAI committare!)
+*.sqlite
+*.db
+*.bud
+*.BUD
+*.bk*
+*.BK*
+basedata.dat
+Categ.dat
+categ.dat
+*.log
+.env
+.DS_Store
+Thumbs.db
