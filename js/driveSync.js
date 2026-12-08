@@ -2,6 +2,7 @@
 // Opera ESCLUSIVAMENTE nella cartella Famiglia_Archivio/02_Finanze_e_Pagamenti
 // Con controllo ottimistico (modifiedTime / md5Checksum) anti-conflitto!
 
+const DEFAULT_CLIENT_ID = '1052540466418-057hh59eg3e2n9npgrd684k6jt16vn7i.apps.googleusercontent.com';
 const DEFAULT_FOLDER_ID = '17TgbyfI32Qs9P3btEDNlw638t-EgnE9p'; // 02_Finanze_e_Pagamenti
 const DEFAULT_DB_FILENAME = 'family_budget.sqlite';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly';
@@ -14,13 +15,13 @@ export class DriveSyncManager {
     this.fileId = localStorage.getItem('eb_drive_file_id') || null;
     this.lastModifiedTime = localStorage.getItem('eb_drive_mtime') || null;
     this.folderId = localStorage.getItem('eb_drive_folder_id') || DEFAULT_FOLDER_ID;
-    this.clientId = localStorage.getItem('eb_google_client_id') || '';
+    this.clientId = localStorage.getItem('eb_google_client_id') || DEFAULT_CLIENT_ID;
     this.dbFileName = localStorage.getItem('eb_drive_filename') || DEFAULT_DB_FILENAME;
   }
 
   saveConfig({ clientId, folderId, dbFileName }) {
     if (clientId !== undefined) {
-      this.clientId = clientId.trim();
+      this.clientId = clientId.trim() || DEFAULT_CLIENT_ID;
       localStorage.setItem('eb_google_client_id', this.clientId);
     }
     if (folderId !== undefined) {
