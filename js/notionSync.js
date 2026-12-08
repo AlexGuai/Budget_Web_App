@@ -1,18 +1,24 @@
-// Sincronizzazione con Notion tramite proxy locale (/api/notion/* in start_server.ps1)
+// Sincronizzazione con Notion tramite:
+// - Cloudflare Worker sicuro (consigliato: funziona da GitHub Pages e telefono, token custodito lato server)
+// - oppure proxy locale (/api/notion/* in start_server.ps1) con token manuale
 // Pre-configurato sugli ID reali di Hub Famiglia!
 
 const DEFAULT_SUMMARY_PAGE_ID = '42fac474-f00f-8190-a9e3-f88bdf0697b9'; // Bilancio & Storico Spese Famiglia
 const DEFAULT_PAYMENTS_DB_ID = '42dac474-f00f-81a8-8d42-feaabffab236';  // Pagamenti, Scadenze & Documenti
+const DEFAULT_PROXY_BASE = ''; // Inserire qui l'URL del Cloudflare Worker una volta pubblicato (es. https://eurobudget-notion.xxx.workers.dev)
 
 export class NotionSyncManager {
   constructor() {
     this.token = localStorage.getItem('eb_notion_token') || '';
     this.summaryPageId = localStorage.getItem('eb_notion_summary_id') || DEFAULT_SUMMARY_PAGE_ID;
     this.paymentsDbId = localStorage.getItem('eb_notion_payments_db') || DEFAULT_PAYMENTS_DB_ID;
-    this.proxyBase = localStorage.getItem('eb_notion_proxy') || '/api/notion';
+    const savedProxy = localStorage.getItem('eb_notion_proxy');
+    this.proxyBase = savedProxy !== null ? savedProxy : DEFAULT_PROXY_BASE;
+    const savedAuto = localStorage.getItem('eb_notion_autosync');
+    this.autoSyncOnDrivePush = savedAuto === null ? true : savedAuto === '1';
   }
 
-  saveConfig({ token, summaryPageId, paymentsDbId, proxyBase }) {
+  saveConfig({ token, summaryPageId, paymentsDbId, proxyBase, autoSyncOnDrivePush }) {
     if (token !== undefined) {
       this.token = token.trim();
       localStorage.setItem('eb_notion_token', this.token);
@@ -26,25 +32,56 @@ export class NotionSyncManager {
       localStorage.setItem('eb_notion_payments_db', this.paymentsDbId);
     }
     if (proxyBase !== undefined) {
-      this.proxyBase = proxyBase.trim() || '/api/notion';
+      this.proxyBase = proxyBase.trim().replace(/\/+$/, '') || DEFAULT_PROXY_BASE;
       localStorage.setItem('eb_notion_proxy', this.proxyBase);
+    }
+    if (autoSyncOnDrivePush !== undefined) {
+      this.autoSyncOnDrivePush = Boolean(autoSyncOnDrivePush);
+      localStorage.setItem('eb_notion_autosync', this.autoSyncOnDrivePush ? '1' : '0');
     }
   }
 
-  async _callNotion(path, method = 'GET', body = null) {
-    if (!this.token) {
-      throw new Error('Inserisci prima il tuo Notion Integration Token nella scheda Sync.');
+  isRemoteWorker() {
+    return /^https?:\/\//i.test(this.proxyBase);
+  }
+
+  isConfigured({ googleAccessToken = null } = {}) {
+    if (this.isRemoteWorker()) {
+      return Boolean(googleAccessToken);
     }
-    const opts = {
-      method,
-      headers: {
-        'Authorization': `Bearer ${this.token}`,
-        'Notion-Version': '2022-06-28',
-        'Content-Type': 'application/json'
-      }
+    // Proxy locale solo su localhost
+    const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    return isLocal && Boolean(this.token);
+  }
+
+  async _callNotion(path, method = 'GET', body = null, { googleAccessToken = null } = {}) {
+    const useWorker = this.isRemoteWorker();
+    const base = useWorker ? this.proxyBase : '/api/notion';
+
+    const headers = {
+      'Notion-Version': '2022-06-28',
+      'Content-Type': 'application/json'
     };
+
+    if (useWorker) {
+      if (!googleAccessToken) {
+        throw new Error('Effettua prima "Accedi con Google" per autenticare la sincronizzazione Notion.');
+      }
+      headers['X-Google-Token'] = googleAccessToken;
+    } else {
+      const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+      if (!isLocal) {
+        throw new Error('Inserisci l\'URL del Cloudflare Worker nella scheda Sync per usare Notion da GitHub Pages.');
+      }
+      if (!this.token) {
+        throw new Error('Inserisci prima il tuo Notion Integration Token nella scheda Sync.');
+      }
+      headers['Authorization'] = `Bearer ${this.token}`;
+    }
+
+    const opts = { method, headers };
     if (body) opts.body = JSON.stringify(body);
-    const res = await fetch(`${this.proxyBase}${path}`, opts);
+    const res = await fetch(`${base}${path}`, opts);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data.message || `Errore Notion (${res.status})`);
@@ -53,7 +90,7 @@ export class NotionSyncManager {
   }
 
   // Aggiunge un blocco riepilogo aggiornato in fondo alla pagina Bilancio su Notion
-  async syncSummarySnapshot(db, year = new Date().getFullYear()) {
+  async syncSummarySnapshot(db, year = new Date().getFullYear(), auth = {}) {
     const accs = db.getAccounts();
     const dateEnd = `${year}-12-31`;
     const totMetrics = db.computePeriodMetrics(dateEnd, 0);
@@ -93,11 +130,11 @@ export class NotionSyncManager {
       ...accBullets
     ];
 
-    return this._callNotion(`/blocks/${this.summaryPageId}/children`, 'PATCH', { children });
+    return this._callNotion(`/blocks/${this.summaryPageId}/children`, 'PATCH', { children }, auth);
   }
 
   // Invia un singolo movimento al database "Pagamenti, Scadenze & Documenti"
-  async pushTransactionToPaymentsDb(tx, accountName) {
+  async pushTransactionToPaymentsDb(tx, accountName, auth = {}) {
     const props = {
       'Titolo': {
         title: [{ type: 'text', text: { content: tx.description || tx.category || 'Movimento' } }]
@@ -122,6 +159,6 @@ export class NotionSyncManager {
     return this._callNotion('/pages', 'POST', {
       parent: { database_id: this.paymentsDbId },
       properties: props
-    });
+    }, auth);
   }
 }

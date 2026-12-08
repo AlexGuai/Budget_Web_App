@@ -378,13 +378,19 @@
       <div class="card">
         <h2>📝 Notion Sync (Aggiorna Bilancio & Pagamenti su Hub Famiglia)</h2>
         <p style="font-size:0.86rem;color:var(--muted);margin-top:0">
-          Usa il proxy locale integrato in <code>start_server.ps1</code> per aggiornare la pagina <strong>Bilancio &amp; Storico Spese Famiglia</strong> e inviare singoli pagamenti/bollette al database <strong>Pagamenti, Scadenze &amp; Documenti</strong> (ID già precompilati!).
+          Collega il ponte <strong>Cloudflare Worker</strong> per aggiornare <strong>Bilancio &amp; Storico Spese Famiglia</strong> e inviare singoli pagamenti da qualsiasi dispositivo (il token Notion resta al sicuro su Cloudflare). In alternativa funziona anche in locale con <code>start_server.ps1</code>.
         </p>
         <div class="form-row">
           <label>
-            Notion Internal Integration Token (<code>ntn_...</code> o <code>secret_...</code>)
-            <input type="password" id="notionToken" placeholder="Incolla il token creato su notion.so/my-integrations" />
+            URL Ponte Cloudflare Worker (consigliato)
+            <input type="url" id="notionProxyBase" placeholder="https://eurobudget-notion.xxx.workers.dev" />
           </label>
+          <label>
+            Notion Token (solo se usi localhost senza Worker)
+            <input type="password" id="notionToken" placeholder="Opzionale con Worker" />
+          </label>
+        </div>
+        <div class="form-row">
           <label>
             ID Pagina Bilancio Notion
             <input type="text" id="notionSummaryId" />
@@ -394,7 +400,11 @@
             <input type="text" id="notionPaymentsDb" />
           </label>
         </div>
-        <div class="btn-row" style="margin-top:10px">
+        <label style="display:flex;align-items:center;gap:8px;margin-top:8px;cursor:pointer;color:var(--text);font-size:0.86rem;">
+          <input type="checkbox" id="notionAutoSync" />
+          Aggiorna automaticamente il bilancio su Notion quando premo "⬆️ Salva DB su Drive"
+        </label>
+        <div class="btn-row" style="margin-top:12px">
           <button class="btn" id="btnSaveNotionCfg">💾 Salva Config Notion</button>
           <button class="btn btn-primary" id="btnNotionSyncSummary">🔄 Aggiorna Bilancio su Notion</button>
         </div>

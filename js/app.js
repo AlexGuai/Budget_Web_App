@@ -588,7 +588,7 @@ async function main() {
     try {
       const aid = tx.amount_cents < 0 ? tx.from_account_id : tx.to_account_id;
       const accName = db.getAccounts().find(a => a.id === aid)?.name || `#${aid}`;
-      await notion.pushTransactionToPaymentsDb(tx, accName);
+      await notion.pushTransactionToPaymentsDb(tx, accName, { googleAccessToken: drive.accessToken });
       showToast('📤 Movimento inviato su Notion (Pagamenti, Scadenze & Documenti)!');
     } catch (e) { showToast('⚠️ ' + e.message, 5000); }
   });
@@ -741,41 +741,62 @@ async function main() {
     try {
       const bytes = db.exportBytes();
       const res = await drive.uploadDb(bytes);
+      let saved = false;
+      let baseMsg = '⬆️ Database salvato su Google Drive in sicurezza!';
       if (res.conflict) {
         const force = confirm(
           `⚠️ CONFLITTO RILEVATO!\nQualcuno ha modificato ${drive.dbFileName} su Google Drive (${res.remoteModifiedTime}) dopo il tuo ultimo download.\n\nClicca ANNULLA per ricaricare prima da Drive, oppure OK per sovrascrivere forzatamente.`
         );
         if (force) {
           await drive.uploadDb(bytes, { force: true });
-          showToast('⬆️ Database salvato su Drive (sovrascrittura confermata).');
+          saved = true;
+          baseMsg = '⬆️ Database salvato su Drive (sovrascrittura confermata).';
         }
       } else {
-        showToast('⬆️ Database salvato su Google Drive in sicurezza!');
+        saved = true;
+      }
+
+      if (saved) {
+        if (notion.autoSyncOnDrivePush && notion.isConfigured({ googleAccessToken: drive.accessToken })) {
+          try {
+            const yr = parseInt(currentDate.slice(0, 4), 10) || new Date().getFullYear();
+            await notion.syncSummarySnapshot(db, yr, { googleAccessToken: drive.accessToken });
+            showToast(`${baseMsg} + 🔄 Bilancio Notion aggiornato!`, 4200);
+          } catch (ne) {
+            showToast(`${baseMsg} (Notion non aggiornato: ${ne.message})`, 5500);
+          }
+        } else {
+          showToast(baseMsg);
+        }
       }
     } catch (e) { showToast('⚠️ ' + e.message, 5000); }
   });
 
   // Notion Sync UI
+  $('notionProxyBase').value = notion.proxyBase;
   $('notionToken').value = notion.token;
   $('notionSummaryId').value = notion.summaryPageId;
   $('notionPaymentsDb').value = notion.paymentsDbId;
+  $('notionAutoSync').checked = notion.autoSyncOnDrivePush;
+  const readNotionCfg = () => ({
+    proxyBase: $('notionProxyBase').value,
+    token: $('notionToken').value,
+    summaryPageId: $('notionSummaryId').value,
+    paymentsDbId: $('notionPaymentsDb').value,
+    autoSyncOnDrivePush: $('notionAutoSync').checked
+  });
   $('btnSaveNotionCfg').addEventListener('click', () => {
-    notion.saveConfig({
-      token: $('notionToken').value,
-      summaryPageId: $('notionSummaryId').value,
-      paymentsDbId: $('notionPaymentsDb').value
-    });
+    notion.saveConfig(readNotionCfg());
     showToast('✅ Configurazione Notion salvata.');
   });
+  $('notionAutoSync').addEventListener('change', () => {
+    notion.saveConfig({ autoSyncOnDrivePush: $('notionAutoSync').checked });
+  });
   $('btnNotionSyncSummary').addEventListener('click', async () => {
-    notion.saveConfig({
-      token: $('notionToken').value,
-      summaryPageId: $('notionSummaryId').value,
-      paymentsDbId: $('notionPaymentsDb').value
-    });
+    notion.saveConfig(readNotionCfg());
     try {
       const yr = parseInt(currentDate.slice(0, 4), 10);
-      await notion.syncSummarySnapshot(db, yr);
+      await notion.syncSummarySnapshot(db, yr, { googleAccessToken: drive.accessToken });
       showToast(`🔄 Bilancio ${yr} aggiornato su Notion!`);
     } catch (e) { showToast('⚠️ ' + e.message, 5500); }
   });
