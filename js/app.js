@@ -62,32 +62,42 @@ function setTxMode(mode) {
   $('rowInAcc').style.display = (mode === 'in' || mode === 'xfer') ? 'grid' : 'none';
 }
 
-function populateSelects() {
+function populateSelects({ resetDefaults = false } = {}) {
   const accs = db.getAccounts();
   const cats = db.getCategories();
 
-  const fillAcc = (sel, includeAll, allLabel = 'Tutte le risorse') => {
-    const prev = sel.value;
+  const contantiAcc = accs.find(a => /contant/i.test(a.name)) || accs[0] || null;
+  const defaultAccVal = contantiAcc ? String(contantiAcc.id) : '0';
+
+  const fillAcc = (sel, { includeAll = false, allLabel = 'Tutte le risorse', allAtEnd = false, defaultToContanti = false } = {}) => {
+    const prev = (resetDefaults && defaultToContanti) ? '' : sel.value;
     sel.innerHTML = '';
-    if (includeAll) {
+    const appendAll = () => {
       const opt = document.createElement('option');
       opt.value = '0';
       opt.textContent = allLabel;
       sel.appendChild(opt);
-    }
+    };
+    if (includeAll && !allAtEnd) appendAll();
     for (const a of accs) {
       const opt = document.createElement('option');
       opt.value = String(a.id);
       opt.textContent = `${a.id} - ${a.name}`;
       sel.appendChild(opt);
     }
-    if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+    if (includeAll && allAtEnd) appendAll();
+
+    if (prev && [...sel.options].some(o => o.value === prev)) {
+      sel.value = prev;
+    } else if (defaultToContanti && contantiAcc) {
+      sel.value = defaultAccVal;
+    }
   };
 
-  fillAcc($('txFromAcc'), false);
-  fillAcc($('txToAcc'), false);
-  fillAcc($('dayMetricAcc'), true, 'Tutte le risorse (Totale)');
-  fillAcc($('cmpAcc'), true, 'Tutte le risorse');
+  fillAcc($('txFromAcc'), { defaultToContanti: true });
+  fillAcc($('txToAcc'), { defaultToContanti: true });
+  fillAcc($('dayMetricAcc'), { includeAll: true, allLabel: 'Globale (Tutte le risorse)', allAtEnd: true, defaultToContanti: true });
+  fillAcc($('cmpAcc'), { includeAll: true, allLabel: 'Tutte le risorse' });
 
   const dl = $('categoryDatalist');
   dl.innerHTML = cats.map(c => `<option value="${c.replace(/"/g, '&quot;')}"></option>`).join('');
@@ -122,16 +132,12 @@ function renderDayView() {
   const metricAccId = parseInt($('dayMetricAcc').value || '0', 10);
   const metrics = db.computePeriodMetrics(currentDate, metricAccId);
 
-  $('kpiAccLabel').textContent = metricAccId === 0 ? 'Tutte le risorse' : (accMap.get(metricAccId)?.name || '');
-  $('kpiSaldoOggi').textContent = formatEuroIT(metrics.saldoOggi);
-  $('kpiSaldoOggi').className = 'kpi-val ' + (metrics.saldoOggi >= 0 ? 'pos' : 'neg');
-  $('kpiEntMese').textContent = formatEuroIT(metrics.entFinMese);
-  $('kpiUscMese').textContent = formatEuroIT(metrics.uscFinMese);
-  $('kpiSaldoFineAnno').textContent = formatEuroIT(metrics.saldoFinAnno);
-  $('kpiSaldoFineAnno').className = 'kpi-val ' + (metrics.saldoFinAnno >= 0 ? 'pos' : 'neg');
-
   const metricKey = $('dayMetricType').value;
-  $('dayMetricResult').value = centsToEuros(metrics[metricKey] ?? 0);
+  const metricValCents = metrics[metricKey] ?? 0;
+  const resEl = $('dayMetricResult');
+  resEl.value = centsToEuros(metricValCents);
+  resEl.classList.toggle('pos', metricValCents > 0);
+  resEl.classList.toggle('neg', metricValCents < 0);
 
   // Lista movimenti filtrata per visibilità risorse
   const allDayTxs = db.getDayTransactions(currentDate);
@@ -442,7 +448,7 @@ async function handleImportBudFolder(files) {
   log.textContent += 'Scrittura nel database SQLite...';
 
   await db.importLegacyBundle({ accounts, categories, transactions: allTxs, dailyNotes: allNotes });
-  populateSelects();
+  populateSelects({ resetDefaults: true });
   updateStatusBadge();
   const s = db.getStats();
   if (s.maxDate) currentDate = s.maxDate > '2026-12-31' ? '2026-12-07' : s.maxDate;
@@ -654,7 +660,7 @@ async function main() {
     if (!f) return;
     const buf = new Uint8Array(await f.arrayBuffer());
     await db.loadFromBytes(buf);
-    populateSelects(); updateStatusBadge(); renderDayView();
+    populateSelects({ resetDefaults: true }); updateStatusBadge(); renderDayView();
     showToast('✅ Database SQLite caricato!');
   });
   $('btnExportSqlite').addEventListener('click', () => {
@@ -699,7 +705,20 @@ async function main() {
       $('btnDriveLogout').style.display = 'inline-flex';
       $('btnDrivePull').disabled = false;
       $('btnDrivePush').disabled = false;
-      showToast('🔐 Autenticato su Google Drive!');
+      showToast('🔐 Autenticato! Caricamento dati da Drive...');
+      // Scarica automaticamente il DB da Drive al login
+      try {
+        const res = await drive.downloadDb();
+        if (res) {
+          await db.loadFromBytes(res.bytes);
+          populateSelects({ resetDefaults: true }); updateStatusBadge(); renderDayView();
+          showToast(`⬇️ Database caricato da Drive (aggiornato: ${new Date(res.meta.modifiedTime).toLocaleString('it-IT')})`);
+        } else {
+          showToast('🔐 Autenticato su Google Drive (nessun DB salvato ancora nella cartella).');
+        }
+      } catch (pullErr) {
+        showToast('🔐 Autenticato, ma errore nel caricamento DB: ' + pullErr.message, 5000);
+      }
     } catch (e) { showToast('⚠️ ' + e.message, 5000); }
   });
   $('btnDriveLogout').addEventListener('click', () => {
@@ -714,7 +733,7 @@ async function main() {
       const res = await drive.downloadDb();
       if (!res) { showToast('Nessun family_budget.sqlite ancora presente nella cartella Drive.'); return; }
       await db.loadFromBytes(res.bytes);
-      populateSelects(); updateStatusBadge(); renderDayView();
+      populateSelects({ resetDefaults: true }); updateStatusBadge(); renderDayView();
       showToast(`⬇️ Database caricato da Drive (aggiornato: ${new Date(res.meta.modifiedTime).toLocaleString('it-IT')})`);
     } catch (e) { showToast('⚠️ ' + e.message, 5000); }
   });

@@ -5,7 +5,7 @@
 const DEFAULT_CLIENT_ID = '1052540466418-057hh59eg3e2n9npgrd684k6jt16vn7i.apps.googleusercontent.com';
 const DEFAULT_FOLDER_ID = '17TgbyfI32Qs9P3btEDNlw638t-EgnE9p'; // 02_Finanze_e_Pagamenti
 const DEFAULT_DB_FILENAME = 'family_budget.sqlite';
-const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly';
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
 
 export class DriveSyncManager {
   constructor() {

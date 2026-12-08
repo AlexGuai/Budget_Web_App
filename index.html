@@ -34,25 +34,6 @@
   <main class="container">
     <!-- ==================== VIEW 1: CONTI DEL GIORNO ==================== -->
     <section id="view-day" class="view active">
-      <div class="kpi-strip">
-        <div class="kpi">
-          <div class="kpi-label">Saldo Oggi (<span id="kpiAccLabel">Tutte le risorse</span>)</div>
-          <div class="kpi-val" id="kpiSaldoOggi">0,00 €</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label">Entrate Mese</div>
-          <div class="kpi-val pos" id="kpiEntMese">0,00 €</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label">Uscite Mese</div>
-          <div class="kpi-val neg" id="kpiUscMese">0,00 €</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label">Saldo Fine Anno</div>
-          <div class="kpi-val" id="kpiSaldoFineAnno">0,00 €</div>
-        </div>
-      </div>
-
       <div class="grid-2">
         <!-- LEFT: NUOVO MOVIMENTO -->
         <div class="card">
@@ -139,39 +120,39 @@
             <button class="btn btn-sm" id="btnDayNotes" style="margin-left:auto">📝 Note <kbd>Alt+N</kbd></button>
           </div>
 
-          <div class="form-row" style="margin-bottom:12px">
+          <div class="form-row metric-bar" style="margin-bottom:12px">
             <label>
-              Risorsa (per indicatori)
-              <select id="dayMetricAcc"></select>
-            </label>
-            <label>
-              Indicatore originale (20 metriche)
+              Visualizza
               <select id="dayMetricType">
+                <option value="saldoOggi" selected>Saldo oggi</option>
                 <option value="saldoInAnno">Saldo inizio anno</option>
                 <option value="saldoIniMese">Saldo inizio mese</option>
-                <option value="saldoOggi" selected>Saldo oggi</option>
                 <option value="saldoFinMese">Saldo fine mese</option>
                 <option value="saldoFinAnno">Saldo fine anno</option>
-                <option value="entIniAnno">Entrate da inizio anno</option>
-                <option value="entIniMese">Entrate da inizio mese</option>
                 <option value="entOggi">Entrate di oggi</option>
+                <option value="entIniMese">Entrate da inizio mese</option>
                 <option value="entFinMese">Entrate del mese</option>
+                <option value="entIniAnno">Entrate da inizio anno</option>
                 <option value="entFinAnno">Entrate dell'anno</option>
-                <option value="uscIniAnno">Uscite da inizio anno</option>
-                <option value="uscIniMese">Uscite da inizio mese</option>
                 <option value="uscOggi">Uscite di oggi</option>
+                <option value="uscIniMese">Uscite da inizio mese</option>
                 <option value="uscFinMese">Uscite del mese</option>
+                <option value="uscIniAnno">Uscite da inizio anno</option>
                 <option value="uscFinAnno">Uscite dell'anno</option>
-                <option value="gainIniAnno">Guadagno da inizio anno</option>
-                <option value="gainIniMese">Guadagno da inizio mese</option>
                 <option value="gainOggi">Guadagno di oggi</option>
+                <option value="gainIniMese">Guadagno da inizio mese</option>
                 <option value="gainFinMese">Guadagno del mese</option>
+                <option value="gainIniAnno">Guadagno da inizio anno</option>
                 <option value="gainFinAnno">Guadagno dell'anno</option>
               </select>
             </label>
             <label>
-              Valore <kbd>F3/F4</kbd> ₤↔€
-              <input type="text" id="dayMetricResult" readonly style="font-weight:700;text-align:right" />
+              Di (Risorsa)
+              <select id="dayMetricAcc"></select>
+            </label>
+            <label>
+              Valore (€) <kbd>F3/F4</kbd> ₤↔€
+              <input type="text" id="dayMetricResult" readonly class="metric-result" />
             </label>
           </div>
 

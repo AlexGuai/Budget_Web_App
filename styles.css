@@ -235,6 +235,19 @@ input:focus, select:focus, textarea:focus {
   color: #cbd5e1;
 }
 
+.metric-bar {
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.metric-result {
+  font-weight: 700;
+  font-size: 1.05rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .tx-table {
   width: 100%;
   border-collapse: collapse;
