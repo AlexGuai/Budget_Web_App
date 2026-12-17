@@ -1,9 +1,10 @@
 // Modulo "Conti Famiglia" — Abbonamenti condivisi, Prestiti / Piani di rientro, Spese condivise
 // Completamente separato da EuroBudget (usa family_plans.sqlite con 1 tabella per piano),
-// ma permette di collegare opzionalmente un pagamento direttamente al Bilancio Famiglia.
+// con finanze unite (es. Giovanni & Maria), modifica movimenti, calcolo multi-piano ("chi deve a chi")
+// e collegamento opzionale al Bilancio Famiglia.
 
 import { eurosToCents, centsToEuros, formatEuroIT } from '../budParser.js';
-import { PLANS_DRIVE_FILENAME, PLANS_DRIVE_PREFIX } from './plansDb.js';
+import { PLANS_DRIVE_FILENAME, PLANS_DRIVE_PREFIX, getEntityLabel } from './plansDb.js';
 
 function escapeHtml(s) {
   return String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -22,7 +23,8 @@ export class FamilyPlansModule {
     this.drive = drive;
     this.showToast = showToast;
     this.onBudgetChanged = onBudgetChanged || (() => {});
-    this.selectedPlanId = null;
+    this.selectedPlanId = null; // number | 'combined' | null
+    this.combinedSelectedIds = new Set();
     this.budgetTouched = false;
     this.container = null;
   }
@@ -118,11 +120,24 @@ export class FamilyPlansModule {
   render() {
     if (!this.container) return;
     const plans = this.plansDb.getPlans();
-    if (!this.selectedPlanId || !plans.some(p => p.id === this.selectedPlanId)) {
-      this.selectedPlanId = plans[0]?.id || null;
+
+    // Mantieni coerente la selezione multi-piano (di default seleziona tutti i piani nuovi)
+    const validIds = new Set(plans.map(p => p.id));
+    for (const id of [...this.combinedSelectedIds]) {
+      if (!validIds.has(id)) this.combinedSelectedIds.delete(id);
+    }
+    if (this.combinedSelectedIds.size === 0 && plans.length > 0) {
+      plans.forEach(p => this.combinedSelectedIds.add(p.id));
     }
 
-    const totalTables = plans.length;
+    if (this.selectedPlanId !== 'combined') {
+      if (!this.selectedPlanId || !plans.some(p => p.id === this.selectedPlanId)) {
+        this.selectedPlanId = plans[0]?.id || null;
+      }
+    } else if (plans.length === 0) {
+      this.selectedPlanId = null;
+    }
+
     this.container.innerHTML = `
       <div class="card plans-toolbar-card">
         <div class="plans-toolbar">
@@ -132,7 +147,7 @@ export class FamilyPlansModule {
           </div>
           <div class="btn-row">
             <button class="btn btn-primary" id="btnNewPlan">➕ Nuovo Piano</button>
-            <button class="btn" id="btnManageMembers">👥 Membri</button>
+            <button class="btn" id="btnManageMembers">👥 Membri & Nuclei</button>
             <button class="btn btn-sm btn-success" id="btnPlansDrivePull" ${this.drive.isSignedIn() ? '' : 'disabled'}>⬇️ Carica</button>
             <button class="btn btn-sm btn-primary" id="btnPlansDrivePush" ${this.drive.isSignedIn() ? '' : 'disabled'}>⬆️ Salva su Drive</button>
           </div>
@@ -143,16 +158,29 @@ export class FamilyPlansModule {
         <div class="plans-layout">
           <aside class="plans-sidebar">
             <div class="plans-sidebar-header">
-              <span>I tuoi Piani (${totalTables})</span>
+              <span>I tuoi Piani (${plans.length})</span>
               <span class="badge-subtle">1 tabella SQLite / piano</span>
             </div>
             <div class="plans-list" id="plansList">
+              ${plans.length >= 1 ? `
+                <div class="plan-card combined-card ${this.selectedPlanId === 'combined' ? 'active' : ''}" data-plan-id="combined">
+                  <div class="plan-card-top">
+                    <span class="plan-card-title">🧮 Riepilogo Multi-Piano</span>
+                    <span class="badge-subtle">Chi deve a chi</span>
+                  </div>
+                  <div style="font-size:0.8rem;color:var(--muted)">
+                    Combina ${this.combinedSelectedIds.size} su ${plans.length} piani per vedere il saldo netto totale.
+                  </div>
+                </div>
+              ` : ''}
               ${plans.map(p => this._renderPlanCard(p)).join('')}
             </div>
           </aside>
 
           <section class="plans-detail" id="planDetailPane">
-            ${this.selectedPlanId ? this._renderPlanDetail(this.selectedPlanId) : ''}
+            ${this.selectedPlanId === 'combined'
+              ? this._renderCombinedView(plans)
+              : (this.selectedPlanId ? this._renderPlanDetail(this.selectedPlanId) : '')}
           </section>
         </div>
       `}
@@ -167,8 +195,8 @@ export class FamilyPlansModule {
       <div class="card empty-state-card">
         <div style="font-size:2.4rem;margin-bottom:8px">🤝</div>
         <h2 style="justify-content:center;margin-bottom:8px">Nessun piano ancora creato</h2>
-        <p style="color:var(--muted);max-width:560px;margin:0 auto 18px">
-          Ogni piano crea automaticamente la propria tabella nel database separato <code>family_plans.sqlite</code> (salvato nella stessa cartella Google Drive del bilancio), senza toccare i 42.000 movimenti di EuroBudget.
+        <p style="color:var(--muted);max-width:580px;margin:0 auto 18px">
+          Ogni piano crea automaticamente la propria tabella nel database separato <code>family_plans.sqlite</code> (salvato nella stessa cartella Google Drive del bilancio), con le finanze di <b>Giovanni &amp; Maria</b> sommate in automatico.
         </p>
         <div class="btn-row" style="justify-content:center">
           <button class="btn btn-primary" id="btnSeedGoogleAiPro">🤖 Carica Google AI Pro (Giu–Nov 2026)</button>
@@ -214,6 +242,79 @@ export class FamilyPlansModule {
     `;
   }
 
+  _renderCombinedView(plans) {
+    const selectedIds = [...this.combinedSelectedIds];
+    const combined = this.plansDb.computeCombinedSummary(selectedIds);
+
+    return `
+      <div class="card">
+        <div class="plan-detail-header">
+          <div>
+            <h2 style="margin:0 0 4px 0">🧮 Riepilogo Multi-Piano — Chi deve a chi in totale</h2>
+            <div style="font-size:0.82rem;color:var(--muted)">
+              Seleziona i piani da sommare insieme. Le finanze unite (es. <b>Giovanni &amp; Maria</b>) vengono sommate automaticamente.
+            </div>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-sm" id="btnCopyCombinedWhatsapp">📋 Copia Totale per WhatsApp</button>
+          </div>
+        </div>
+
+        <div class="vis-list" id="combinedPlanCheckboxes" style="margin-bottom:16px">
+          ${plans.map(p => `
+            <label class="vis-item" style="margin:0">
+              <input type="checkbox" value="${p.id}" ${this.combinedSelectedIds.has(p.id) ? 'checked' : ''} />
+              <span>${escapeHtml(p.icon)} ${escapeHtml(p.name)}</span>
+            </label>
+          `).join('')}
+        </div>
+
+        <h3>💸 Trasferimenti netti per pareggiare tutto</h3>
+        ${combined.transfers.length === 0 ? `
+          <div class="card" style="background:var(--bg);text-align:center;color:var(--muted);padding:16px">
+            ✅ Tutti i piani selezionati sono in pari (0,00 € da trasferire)!
+          </div>
+        ` : `
+          <div class="transfer-list">
+            ${combined.transfers.map(t => `
+              <div class="transfer-card">
+                <div class="transfer-who">
+                  <span class="member-chip" style="border-color:${escapeHtml(t.fromColor)}">
+                    <span class="dot" style="background:${escapeHtml(t.fromColor)}"></span>
+                    <b>${escapeHtml(t.fromLabel)}</b>
+                  </span>
+                  <span class="transfer-arrow">➔</span>
+                  <span class="member-chip" style="border-color:${escapeHtml(t.toColor)}">
+                    <span class="dot" style="background:${escapeHtml(t.toColor)}"></span>
+                    <b>${escapeHtml(t.toLabel)}</b>
+                  </span>
+                </div>
+                <div class="transfer-amount pos">${formatEuroIT(t.cents)}</div>
+              </div>
+            `).join('')}
+          </div>
+        `}
+
+        <h3 style="margin-top:16px">📊 Saldo netto combinato per persona / nucleo</h3>
+        <div class="kpi-strip">
+          ${combined.entities.map(ent => {
+            const cls = ent.balanceCents > 0 ? 'pos' : ent.balanceCents < 0 ? 'neg' : '';
+            const role = ent.balanceCents > 0 ? 'Deve ricevere' : ent.balanceCents < 0 ? 'Deve versare' : 'In pari ✓';
+            const displayVal = ent.balanceCents === 0 ? '0,00 €' : (ent.balanceCents > 0 ? '+' : '') + formatEuroIT(ent.balanceCents);
+            const details = ent.byPlan.map(bp => `${bp.planIcon} ${bp.planName}: ${bp.cents > 0 ? '+' : ''}${formatEuroIT(bp.cents)}`).join('<br>');
+            return `
+              <div class="kpi" style="border-left: 3px solid ${escapeHtml(ent.color)}">
+                <div class="kpi-label">${escapeHtml(ent.label)} · ${role}</div>
+                <div class="kpi-val ${cls}">${displayVal}</div>
+                ${details ? `<div style="font-size:0.74rem;color:var(--muted);margin-top:6px;line-height:1.4">${details}</div>` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }
+
   _renderPlanDetail(planId) {
     const sum = this.plansDb.computePlanSummary(planId);
     if (!sum) return '';
@@ -236,7 +337,7 @@ export class FamilyPlansModule {
             <div class="kpi-val pos">${formatEuroIT(sum.paidCents)}</div>
           </div>
           <div class="kpi">
-            <div class="kpi-label">Residuo da Ricevere</div>
+            <div class="kpi-label">Residuo (${escapeHtml(sum.debtorLabel)} ➔ ${escapeHtml(sum.creditorLabel)})</div>
             <div class="kpi-val ${sum.remainingCents > 0 ? 'neg' : 'pos'}">${formatEuroIT(sum.remainingCents)}</div>
           </div>
           <div class="kpi">
@@ -247,12 +348,12 @@ export class FamilyPlansModule {
         <div class="progress-bar-wrap lg" style="margin-bottom:16px">
           <div class="progress-bar-fill" style="width:${sum.progressPct}%"></div>
         </div>
-        ${sum.paidByMember.length ? `
+        ${sum.paidByEntity.length ? `
           <div class="member-chips" style="margin-bottom:14px">
-            ${sum.paidByMember.map(x => `
-              <span class="member-chip" style="border-color:${escapeHtml(x.member.color)}">
-                <span class="dot" style="background:${escapeHtml(x.member.color)}"></span>
-                ${escapeHtml(x.member.name)}: <b>${formatEuroIT(x.cents)}</b>
+            ${sum.paidByEntity.map(x => `
+              <span class="member-chip" style="border-color:${escapeHtml(x.color)}">
+                <span class="dot" style="background:${escapeHtml(x.color)}"></span>
+                ${escapeHtml(x.label)}: <b>${formatEuroIT(x.cents)}</b>
               </span>
             `).join('')}
           </div>
@@ -261,16 +362,20 @@ export class FamilyPlansModule {
     } else {
       topBlock = `
         <div class="kpi-strip">
-          ${sum.balances.map(b => {
-            const cls = b.balanceCents > 0 ? 'pos' : b.balanceCents < 0 ? 'neg' : '';
-            const roleText = b.isPayer
-              ? 'Pagante · Deve ricevere'
-              : (b.balanceCents < 0 ? 'Deve versare' : b.balanceCents > 0 ? 'In credito' : 'In pari ✓');
-            const displayVal = b.balanceCents === 0 ? '0,00 €' : (b.balanceCents > 0 ? '+' : '') + formatEuroIT(b.balanceCents);
+          ${sum.groupedBalances.map(g => {
+            const cls = g.balanceCents > 0 ? 'pos' : g.balanceCents < 0 ? 'neg' : '';
+            const roleText = g.balanceCents > 0
+              ? 'Deve ricevere'
+              : (g.balanceCents < 0 ? 'Deve versare' : 'In pari ✓');
+            const displayVal = g.balanceCents === 0 ? '0,00 €' : (g.balanceCents > 0 ? '+' : '') + formatEuroIT(g.balanceCents);
+            const subNote = g.members.length > 1
+              ? `<div style="font-size:0.72rem;color:var(--muted);margin-top:4px">Finanze unite (${g.members.map(m => escapeHtml(m.name)).join(' + ')}) · Quote: ${formatEuroIT(g.owedCents)} · Versato: ${formatEuroIT(g.paidCents)}</div>`
+              : `<div style="font-size:0.72rem;color:var(--muted);margin-top:4px">Quote: ${formatEuroIT(g.owedCents)} · Versato: ${formatEuroIT(g.paidCents)}</div>`;
             return `
-              <div class="kpi" style="border-left: 3px solid ${escapeHtml(b.member.color)}">
-                <div class="kpi-label">${escapeHtml(b.member.name)} · ${roleText}</div>
+              <div class="kpi" style="border-left: 3px solid ${escapeHtml(g.color)}">
+                <div class="kpi-label">${escapeHtml(g.label)} · ${roleText}</div>
                 <div class="kpi-val ${cls}">${displayVal}</div>
+                ${subNote}
               </div>
             `;
           }).join('')}
@@ -291,7 +396,7 @@ export class FamilyPlansModule {
             <div style="font-size:0.82rem;color:var(--muted)">
               Tabella SQLite: <code>${escapeHtml(plan.table_name)}</code>
               ${plan.type === 'subscription' ? ` · ${formatEuroIT(plan.monthly_amount_cents)}/mese (giorno ${plan.billing_day}) · Attivi: <b>${escapeHtml(activeNames)}</b>` : ''}
-              ${plan.type === 'loan' && sum.creditor ? ` · Creditore: <b>${escapeHtml(sum.creditor.name)}</b>` : ''}
+              ${plan.type === 'loan' ? ` · <b>${escapeHtml(sum.debtorLabel)}</b> ➔ <b>${escapeHtml(sum.creditorLabel)}</b>` : ''}
             </div>
             ${plan.notes ? `<div style="font-size:0.82rem;color:#cbd5e1;margin-top:4px">${escapeHtml(plan.notes)}</div>` : ''}
           </div>
@@ -324,11 +429,11 @@ export class FamilyPlansModule {
               <tr>
                 <th>Data</th>
                 <th>Tipo</th>
-                <th>Chi / Partecipanti</th>
+                <th>Pagato da / Diviso tra</th>
                 <th>Descrizione</th>
                 <th class="num">Importo</th>
                 <th>Bilancio</th>
-                <th></th>
+                <th style="text-align:right">Azioni</th>
               </tr>
             </thead>
             <tbody>
@@ -336,14 +441,15 @@ export class FamilyPlansModule {
                 <tr><td colspan="7" style="text-align:center;color:var(--muted);padding:20px">Nessun movimento registrato in questo piano.</td></tr>
               ` : entries.map(e => {
                 const isPay = e.entry_type === 'payment';
+                const payerName = e.member_id ? (memberMap.get(e.member_id)?.name || `#${e.member_id}`) : '—';
                 const who = isPay
-                  ? (memberMap.get(e.member_id)?.name || '—')
+                  ? `<b>${escapeHtml(payerName)}</b>`
                   : (e.participants?.length
-                    ? e.participants.map(id => memberMap.get(id)?.name || `#${id}`).join(', ')
-                    : (memberMap.get(e.member_id)?.name || '—'));
+                    ? `<b>${escapeHtml(payerName)}</b> <span style="color:var(--muted);font-size:0.78rem">(÷ ${e.participants.map(id => escapeHtml(memberMap.get(id)?.name || `#${id}`)).join(', ')})</span>`
+                    : `<b>${escapeHtml(payerName)}</b>`);
                 const badge = isPay
                   ? '<span class="pill-tag pay">Rimborso</span>'
-                  : '<span class="pill-tag charge">Addebito</span>';
+                  : '<span class="pill-tag charge">Spesa / Quota</span>';
                 const linked = e.linked_budget_tx_id
                   ? `<span class="pill-tag linked" title="${escapeHtml(e.linked_budget_info)}">💶 Collegato</span>`
                   : '<span style="color:var(--muted);font-size:0.78rem">—</span>';
@@ -351,11 +457,12 @@ export class FamilyPlansModule {
                   <tr>
                     <td style="white-space:nowrap">${escapeHtml(e.entry_date)}</td>
                     <td>${badge}</td>
-                    <td>${escapeHtml(who)}</td>
+                    <td>${who}</td>
                     <td>${escapeHtml(e.description || (e.period_ym ? 'Quota ' + e.period_ym : ''))}</td>
                     <td class="num ${isPay ? 'pos' : 'neg'}">${formatEuroIT(e.amount_cents)}</td>
                     <td>${linked}</td>
-                    <td style="text-align:right">
+                    <td style="text-align:right;white-space:nowrap">
+                      <button class="btn btn-sm btn-edit-entry" data-entry-id="${e.id}" title="Modifica movimento">✏️</button>
                       <button class="btn btn-sm btn-danger btn-del-entry" data-entry-id="${e.id}" title="Elimina riga">✖</button>
                     </td>
                   </tr>
@@ -378,8 +485,9 @@ export class FamilyPlansModule {
     document.getElementById('btnSeedGoogleAiPro')?.addEventListener('click', async () => {
       const plan = await this.plansDb.seedGoogleAiProPreset();
       this.selectedPlanId = plan.id;
+      this.combinedSelectedIds.add(plan.id);
       this.render();
-      this.showToast('🤖 Piano Google AI Pro (Giu–Nov 2026) creato con saldi già pronti!');
+      this.showToast('🤖 Piano Google AI Pro (Giu–Nov 2026) creato con nomi reali e finanze unite!');
     });
 
     document.getElementById('btnQuickLoanLaurea')?.addEventListener('click', () => {
@@ -388,13 +496,26 @@ export class FamilyPlansModule {
 
     this.container.querySelectorAll('.plan-card').forEach(card => {
       card.addEventListener('click', () => {
-        this.selectedPlanId = parseInt(card.dataset.planId, 10);
+        const raw = card.dataset.planId;
+        this.selectedPlanId = raw === 'combined' ? 'combined' : parseInt(raw, 10);
         this.render();
       });
     });
 
-    document.getElementById('btnAddPayment')?.addEventListener('click', () => this._openEntryModal('payment'));
-    document.getElementById('btnAddCharge')?.addEventListener('click', () => this._openEntryModal('charge'));
+    // Eventi vista multi-piano
+    document.querySelectorAll('#combinedPlanCheckboxes input[type="checkbox"]').forEach(cb => {
+      cb.addEventListener('change', () => {
+        const pid = parseInt(cb.value, 10);
+        if (cb.checked) this.combinedSelectedIds.add(pid);
+        else this.combinedSelectedIds.delete(pid);
+        this.render();
+      });
+    });
+    document.getElementById('btnCopyCombinedWhatsapp')?.addEventListener('click', () => this._copyCombinedWhatsApp());
+
+    // Eventi vista singolo piano
+    document.getElementById('btnAddPayment')?.addEventListener('click', () => this._openEntryModal('payment', null));
+    document.getElementById('btnAddCharge')?.addEventListener('click', () => this._openEntryModal('charge', null));
     document.getElementById('btnEditPlan')?.addEventListener('click', () => {
       const plan = this.plansDb.getPlanById(this.selectedPlanId);
       if (plan) this._openPlanModal(plan);
@@ -404,12 +525,22 @@ export class FamilyPlansModule {
       if (!plan) return;
       if (!confirm(`Eliminare il piano "${plan.name}" e la sua tabella SQLite "${plan.table_name}"?`)) return;
       await this.plansDb.deletePlan(plan.id);
+      this.combinedSelectedIds.delete(plan.id);
       this.selectedPlanId = null;
       this.render();
       this.showToast('🗑️ Piano eliminato.');
     });
 
     document.getElementById('btnCopyWhatsapp')?.addEventListener('click', () => this._copyWhatsAppSummary());
+
+    this.container.querySelectorAll('.btn-edit-entry').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const entryId = parseInt(btn.dataset.entryId, 10);
+        const entry = this.plansDb.getPlanEntryById(this.selectedPlanId, entryId);
+        if (entry) this._openEntryModal(entry.entry_type, entry);
+      });
+    });
 
     this.container.querySelectorAll('.btn-del-entry').forEach(btn => {
       btn.addEventListener('click', async (e) => {
@@ -429,26 +560,37 @@ export class FamilyPlansModule {
     const { plan } = sum;
     let text = '';
     if (sum.type === 'loan') {
-      text = `${plan.icon} *${plan.name}*\n` +
+      text = `${plan.icon} *${plan.name}* (${sum.debtorLabel} ➔ ${sum.creditorLabel})\n` +
         `Totale: ${formatEuroIT(sum.totalTargetCents)}\n` +
         `Già versato: ${formatEuroIT(sum.paidCents)} (${sum.progressPct}%)\n` +
         `Residuo: *${formatEuroIT(sum.remainingCents)}*`;
     } else {
-      const lines = sum.balances
-        .filter(b => !b.isPayer)
-        .map(b => {
-          const val = b.balanceCents < 0 ? `deve *${formatEuroIT(-b.balanceCents)}*`
-            : b.balanceCents > 0 ? `in credito di ${formatEuroIT(b.balanceCents)}`
-              : 'in pari ✅';
-          return `• ${b.member.name}: ${val}`;
-        });
-      text = `${plan.icon} *${plan.name}* — Riepilogo Saldi\n` +
-        lines.join('\n') +
-        `\nTotale da ricevere (${sum.payer?.name || 'Pagante'}): *${formatEuroIT(sum.totalReceivableCents)}*`;
+      const lines = sum.groupedBalances.map(g => {
+        const val = g.balanceCents < 0 ? `deve *${formatEuroIT(-g.balanceCents)}*`
+          : g.balanceCents > 0 ? `deve ricevere *${formatEuroIT(g.balanceCents)}*`
+            : 'in pari ✅';
+        return `• ${g.label}: ${val}`;
+      });
+      text = `${plan.icon} *${plan.name}* — Riepilogo Saldi\n` + lines.join('\n');
     }
     try {
       await navigator.clipboard.writeText(text);
       this.showToast('📋 Riepilogo copiato! Incollalo sul gruppo WhatsApp.');
+    } catch (_) {
+      prompt('Copia il testo per WhatsApp:', text);
+    }
+  }
+
+  async _copyCombinedWhatsApp() {
+    const combined = this.plansDb.computeCombinedSummary([...this.combinedSelectedIds]);
+    const names = combined.perPlan.map(s => `${s.plan.icon} ${s.plan.name}`).join(', ');
+    const lines = combined.transfers.length
+      ? combined.transfers.map(t => `• ${t.fromLabel} ➔ ${t.toLabel}: *${formatEuroIT(t.cents)}*`)
+      : ['• Tutti in pari ✅'];
+    const text = `🧮 *Riepilogo Totale Conti Famiglia*\nPiani inclusi: ${names}\n\n` + lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      this.showToast('📋 Riepilogo multi-piano copiato per WhatsApp!');
     } catch (_) {
       prompt('Copia il testo per WhatsApp:', text);
     }
@@ -484,7 +626,7 @@ export class FamilyPlansModule {
 
           <div id="pfSubFields">
             <div class="form-row">
-              <label>Chi paga l'abbonamento / anticipa
+              <label>Chi paga di default
                 <select id="pfPayer"></select>
               </label>
               <label>Importo Mensile (€)
@@ -503,6 +645,11 @@ export class FamilyPlansModule {
             <div class="form-row">
               <label>Importo Totale Prestito / Credito (€)
                 <input type="text" id="pfTotalLoan" inputmode="decimal" placeholder="es. 2000.00" />
+              </label>
+            </div>
+            <div class="form-row">
+              <label>Chi deve restituire (Debitore / Nucleo)
+                <select id="pfDebtor"></select>
               </label>
               <label>Chi deve ricevere i soldi (Creditore)
                 <select id="pfCreditor"></select>
@@ -523,17 +670,18 @@ export class FamilyPlansModule {
         </div>
       </div>
 
-      <!-- MODAL AGGIUNGI MOVIMENTO / PAGAMENTO -->
+      <!-- MODAL AGGIUNGI / MODIFICA MOVIMENTO -->
       <div class="modal-backdrop" id="modalPlanEntry">
         <div class="modal">
           <h2 id="modalEntryTitle">💶 Registra Pagamento</h2>
+          <input type="hidden" id="peEntryId" />
           <input type="hidden" id="peType" />
           <div class="form-row">
             <label>Data
               <input type="date" id="peDate" />
             </label>
             <label>Importo (€)
-              <input type="text" id="peAmount" inputmode="decimal" placeholder="es. 7.33" />
+              <input type="text" id="peAmount" inputmode="decimal" placeholder="es. 21.99" />
             </label>
           </div>
 
@@ -557,7 +705,7 @@ export class FamilyPlansModule {
 
           <div class="form-row">
             <label>Descrizione / Causale
-              <input type="text" id="peDesc" placeholder="es. Bonifico quota novembre / Rata laurea" />
+              <input type="text" id="peDesc" placeholder="es. Bonifico / Quota mese / Rata laurea" />
             </label>
           </div>
 
@@ -571,7 +719,7 @@ export class FamilyPlansModule {
               <div class="form-row">
                 <label>Tipo nel Bilancio
                   <select id="peBudgetDir">
-                    <option value="out">➖ Uscita (es. Papà/Mamma pagano te)</option>
+                    <option value="out">➖ Uscita (es. Giovanni/Maria pagano)</option>
                     <option value="in">➕ Entrata</option>
                   </select>
                 </label>
@@ -581,7 +729,7 @@ export class FamilyPlansModule {
               </div>
               <div class="form-row">
                 <label>Categoria EuroBudget
-                  <input type="text" id="peBudgetCat" list="categoryDatalist" placeholder="es. Varie / Figli / Abbonamenti" />
+                  <input type="text" id="peBudgetCat" list="categoryDatalist" placeholder="es. Varie / Famiglia / Abbonamenti" />
                 </label>
               </div>
             </div>
@@ -594,14 +742,22 @@ export class FamilyPlansModule {
         </div>
       </div>
 
-      <!-- MODAL MEMBRI FAMIGLIA -->
+      <!-- MODAL MEMBRI & NUCLEI FAMIGLIA -->
       <div class="modal-backdrop" id="modalMembers">
         <div class="modal">
-          <h2>👥 Membri della Famiglia</h2>
+          <h2>👥 Membri & Finanze Unite</h2>
+          <p style="font-size:0.82rem;color:var(--muted);margin-top:0">
+            I membri con lo stesso <b>Nucleo / Finanze unite</b> (es. <code>Giovanni &amp; Maria</code>) contano come quote singole nelle divisioni ma vengono <b>sommati automaticamente</b> nei saldi e nel riepilogo multi-piano.
+          </p>
           <div id="membersListBox" style="margin-bottom:14px"></div>
+          <hr style="border:none;border-top:1px solid var(--border);margin:14px 0" />
+          <h3>➕ Aggiungi nuovo membro</h3>
           <div class="form-row">
-            <label>Nuovo Membro
-              <input type="text" id="newMemberName" placeholder="es. Nonna / Zio" />
+            <label>Nome
+              <input type="text" id="newMemberName" placeholder="es. Nonna" />
+            </label>
+            <label>Finanze unite (opzionale)
+              <input type="text" id="newMemberGroup" placeholder="es. Giovanni & Maria" />
             </label>
             <label>Colore
               <input type="color" id="newMemberColor" value="#8b5cf6" style="height:38px;padding:2px" />
@@ -616,7 +772,6 @@ export class FamilyPlansModule {
     `;
     document.body.appendChild(wrap);
 
-    // Toggle campi in base al tipo di piano
     const togglePlanFields = () => {
       const t = document.getElementById('pfType').value;
       document.getElementById('pfSubFields').style.display = t === 'loan' ? 'none' : 'block';
@@ -646,9 +801,11 @@ export class FamilyPlansModule {
       try {
         await this.plansDb.addMember({
           name: document.getElementById('newMemberName').value,
+          groupName: document.getElementById('newMemberGroup').value,
           color: document.getElementById('newMemberColor').value
         });
         document.getElementById('newMemberName').value = '';
+        document.getElementById('newMemberGroup').value = '';
         this._openMembersModal();
         this.render();
         this.showToast('✅ Membro aggiunto.');
@@ -666,13 +823,19 @@ export class FamilyPlansModule {
 
   _openPlanModal(plan = null, { presetLoanLaurea = false } = {}) {
     const members = this.plansDb.getMembers();
-    const fillSel = (selId, selectedVal) => {
+    const fillSel = (selId, selectedVal, { showGroup = false } = {}) => {
       const sel = document.getElementById(selId);
-      sel.innerHTML = members.map(m => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('');
+      sel.innerHTML = members.map(m => {
+        const lbl = showGroup && m.group_name ? `${m.name} (${m.group_name})` : m.name;
+        return `<option value="${m.id}">${escapeHtml(lbl)}</option>`;
+      }).join('');
       if (selectedVal) sel.value = String(selectedVal);
     };
 
     const isEdit = Boolean(plan);
+    const gio = members.find(m => /giovanni/i.test(m.name)) || members[1] || members[0];
+    const ale = members.find(m => /alessandro/i.test(m.name)) || members[0];
+
     document.getElementById('modalPlanTitle').textContent = isEdit ? `⚙️ Modifica Piano: ${plan.name}` : '➕ Nuovo Piano';
     document.getElementById('pfPlanId').value = isEdit ? String(plan.id) : '';
     document.getElementById('pfType').value = isEdit ? plan.type : (presetLoanLaurea ? 'loan' : 'subscription');
@@ -684,8 +847,9 @@ export class FamilyPlansModule {
     document.getElementById('pfTotalLoan').value = isEdit ? centsToEuros(plan.total_amount_cents) : '';
     document.getElementById('pfNotes').value = isEdit ? (plan.notes || '') : (presetLoanLaurea ? 'Soldi laurea restituiti piano piano nel tempo' : '');
 
-    fillSel('pfPayer', isEdit ? plan.payer_member_id : members[0]?.id);
-    fillSel('pfCreditor', isEdit ? plan.creditor_member_id : members[0]?.id);
+    fillSel('pfPayer', isEdit ? plan.payer_member_id : ale?.id);
+    fillSel('pfCreditor', isEdit ? plan.creditor_member_id : ale?.id, { showGroup: true });
+    fillSel('pfDebtor', isEdit ? plan.debtor_member_id : gio?.id, { showGroup: true });
 
     const activeSet = new Set(isEdit ? plan.active_member_ids : members.map(m => m.id));
     document.getElementById('pfParticipants').innerHTML = members.map(m => `
@@ -720,6 +884,7 @@ export class FamilyPlansModule {
         billingDay: parseInt(document.getElementById('pfDay').value || '25', 10),
         totalAmountCents: type === 'loan' ? eurosToCents(document.getElementById('pfTotalLoan').value) : 0,
         creditorMemberId: parseInt(document.getElementById('pfCreditor').value, 10) || null,
+        debtorMemberId: parseInt(document.getElementById('pfDebtor').value, 10) || null,
         activeMemberIds
       };
 
@@ -729,6 +894,7 @@ export class FamilyPlansModule {
       } else {
         const created = await this.plansDb.createPlan(payload);
         this.selectedPlanId = created.id;
+        this.combinedSelectedIds.add(created.id);
         this.showToast(`✅ Piano "${created.name}" creato (tabella ${created.table_name})!`);
       }
       document.getElementById('modalPlanForm').classList.remove('open');
@@ -738,50 +904,58 @@ export class FamilyPlansModule {
     }
   }
 
-  _openEntryModal(entryType) {
+  _openEntryModal(entryType, existingEntry = null) {
     const plan = this.plansDb.getPlanById(this.selectedPlanId);
     if (!plan) return;
     const members = this.plansDb.getMembers();
     const today = new Date().toISOString().slice(0, 10);
-
-    document.getElementById('peType').value = entryType;
-    document.getElementById('peDate').value = today;
-    document.getElementById('peDesc').value = '';
-
+    const isEdit = Boolean(existingEntry);
     const isPay = entryType === 'payment';
-    document.getElementById('modalEntryTitle').textContent = isPay
-      ? (plan.type === 'loan' ? '💶 Registra Rata / Versamento' : '💶 Registra Pagamento / Rimborso')
-      : (plan.type === 'subscription' ? '📅 Aggiungi Quota Mensile' : (plan.type === 'loan' ? '➕ Aggiungi Importo al Prestito' : '➕ Aggiungi Spesa Condivisa'));
 
-    // Periodo YYYY-MM solo per quote abbonamento
+    document.getElementById('peEntryId').value = isEdit ? String(existingEntry.id) : '';
+    document.getElementById('peType').value = entryType;
+    document.getElementById('peDate').value = isEdit ? existingEntry.entry_date : today;
+    document.getElementById('peDesc').value = isEdit ? (existingEntry.description || '') : '';
+
+    document.getElementById('modalEntryTitle').textContent = isEdit
+      ? `✏️ Modifica ${isPay ? 'Versamento' : 'Spesa / Quota'}`
+      : (isPay
+        ? (plan.type === 'loan' ? '💶 Registra Rata / Versamento' : '💶 Registra Pagamento / Rimborso')
+        : (plan.type === 'subscription' ? '📅 Aggiungi Quota Mensile' : (plan.type === 'loan' ? '➕ Aggiungi Importo al Prestito' : '➕ Aggiungi Spesa Condivisa')));
+
     const showPeriod = !isPay && plan.type === 'subscription';
     document.getElementById('pePeriodRow').style.display = showPeriod ? 'grid' : 'none';
-    document.getElementById('pePeriodYm').value = today.slice(0, 7);
+    document.getElementById('pePeriodYm').value = isEdit ? (existingEntry.period_ym || '') : today.slice(0, 7);
 
-    // Importo suggerito
-    if (!isPay && plan.type === 'subscription' && plan.monthly_amount_cents) {
+    if (isEdit) {
+      document.getElementById('peAmount').value = centsToEuros(existingEntry.amount_cents);
+    } else if (!isPay && plan.type === 'subscription' && plan.monthly_amount_cents) {
       document.getElementById('peAmount').value = centsToEuros(plan.monthly_amount_cents);
     } else {
       document.getElementById('peAmount').value = '';
     }
 
-    // Selettore membro
     const sel = document.getElementById('peMember');
-    sel.innerHTML = members.map(m => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('');
-    document.getElementById('peMemberLabel').childNodes[0].textContent = isPay ? 'Chi ha effettuato il versamento ' : 'Chi ha anticipato la spesa ';
-    if (isPay) {
-      const nonPayer = members.find(m => m.id !== plan.payer_member_id && m.id !== plan.creditor_member_id);
-      if (nonPayer) sel.value = String(nonPayer.id);
+    sel.innerHTML = members.map(m => {
+      const lbl = m.group_name ? `${m.name} (${m.group_name})` : m.name;
+      return `<option value="${m.id}">${escapeHtml(lbl)}</option>`;
+    }).join('');
+    document.getElementById('peMemberLabel').childNodes[0].textContent = isPay ? 'Chi ha effettuato il versamento ' : 'Chi ha pagato / anticipato ';
+
+    if (isEdit && existingEntry.member_id) {
+      sel.value = String(existingEntry.member_id);
+    } else if (isPay) {
+      const defPayer = plan.debtor_member_id || members.find(m => m.id !== plan.payer_member_id && m.id !== plan.creditor_member_id)?.id;
+      if (defPayer) sel.value = String(defPayer);
     } else if (plan.payer_member_id) {
       sel.value = String(plan.payer_member_id);
     }
     document.getElementById('peMemberRow').style.display = (!isPay && plan.type === 'loan') ? 'none' : 'grid';
 
-    // Partecipanti per charge su subscription/shared
     const showParts = !isPay && plan.type !== 'loan';
     document.getElementById('peParticipantsWrap').style.display = showParts ? 'block' : 'none';
     if (showParts) {
-      const activeSet = new Set(plan.active_member_ids || []);
+      const activeSet = new Set(isEdit ? (existingEntry.participants || []) : (plan.active_member_ids || []));
       document.getElementById('peParticipants').innerHTML = members.map(m => `
         <label class="vis-item" style="margin:0">
           <input type="checkbox" value="${m.id}" ${activeSet.has(m.id) ? 'checked' : ''} />
@@ -790,13 +964,13 @@ export class FamilyPlansModule {
       `).join('');
     }
 
-    // Collegamento opzionale al Bilancio Famiglia (disponibile per i pagamenti se ci sono conti in EuroBudget)
+    // Collegamento opzionale al Bilancio (solo in creazione di un pagamento, se ci sono conti)
     const accs = this.budgetDb.getAccounts();
     const linkBox = document.getElementById('peBudgetLinkBox');
     const linkCb = document.getElementById('peLinkBudget');
     linkCb.checked = false;
     document.getElementById('peBudgetLinkFields').style.display = 'none';
-    if (isPay && accs.length > 0) {
+    if (!isEdit && isPay && accs.length > 0) {
       linkBox.style.display = 'block';
       const accSel = document.getElementById('peBudgetAcc');
       accSel.innerHTML = accs.map(a => `<option value="${a.id}">${a.id} - ${escapeHtml(a.name)}</option>`).join('');
@@ -815,6 +989,7 @@ export class FamilyPlansModule {
     try {
       const plan = this.plansDb.getPlanById(this.selectedPlanId);
       if (!plan) return;
+      const entryIdVal = document.getElementById('peEntryId').value;
       const entryType = document.getElementById('peType').value;
       const entryDate = document.getElementById('peDate').value || new Date().toISOString().slice(0, 10);
       const amountCents = eurosToCents(document.getElementById('peAmount').value);
@@ -827,6 +1002,21 @@ export class FamilyPlansModule {
         ? [...document.querySelectorAll('#peParticipants input:checked')].map(cb => parseInt(cb.value, 10))
         : [];
 
+      if (entryIdVal) {
+        await this.plansDb.updatePlanEntry(plan.id, parseInt(entryIdVal, 10), {
+          entryDate,
+          periodYm,
+          amountCents,
+          memberId,
+          participants,
+          description: description || (periodYm ? `Quota mensile ${periodYm} (${participants.length} persone)` : '')
+        });
+        document.getElementById('modalPlanEntry').classList.remove('open');
+        this.render();
+        this.showToast('✅ Movimento aggiornato e saldi ricalcolati!');
+        return;
+      }
+
       let linkedBudgetTxId = null;
       let linkedBudgetInfo = '';
 
@@ -835,7 +1025,8 @@ export class FamilyPlansModule {
         const accId = parseInt(document.getElementById('peBudgetAcc').value, 10);
         const cat = document.getElementById('peBudgetCat').value.trim() || 'Varie';
         const accName = this.budgetDb.getAccounts().find(a => a.id === accId)?.name || `#${accId}`;
-        const memberName = this.plansDb.getMembers({ includeInactive: true }).find(m => m.id === memberId)?.name || '';
+        const mObj = this.plansDb.getMembers({ includeInactive: true }).find(m => m.id === memberId);
+        const memberName = mObj ? getEntityLabel(mObj) : '';
         const bDesc = `${plan.name}${memberName ? ' (' + memberName + ')' : ''}${description ? ' — ' + description : ''}`;
 
         const res = await this.budgetDb.addTransaction({
@@ -878,17 +1069,39 @@ export class FamilyPlansModule {
 
   _openMembersModal() {
     const members = this.plansDb.getMembers({ includeInactive: true });
-    document.getElementById('membersListBox').innerHTML = `
-      <div class="member-chips">
-        ${members.map(m => `
-          <span class="member-chip" style="border-color:${escapeHtml(m.color)}">
-            <span class="dot" style="background:${escapeHtml(m.color)}"></span>
-            <b>${escapeHtml(m.name)}</b>
-            ${m.email ? `<span style="color:var(--muted);font-size:0.75rem">(${escapeHtml(m.email)})</span>` : ''}
-          </span>
-        `).join('')}
-      </div>
+    const box = document.getElementById('membersListBox');
+    box.innerHTML = `
+      <table class="tx-table">
+        <thead>
+          <tr><th>Nome</th><th>Finanze unite (Nucleo)</th><th>Colore</th><th></th></tr>
+        </thead>
+        <tbody>
+          ${members.map(m => `
+            <tr data-member-id="${m.id}">
+              <td><input type="text" class="mem-edit-name" value="${escapeHtml(m.name)}" style="padding:5px 8px;font-size:0.84rem;width:100%" /></td>
+              <td><input type="text" class="mem-edit-grp" value="${escapeHtml(m.group_name || '')}" placeholder="Nessuno (singolo)" style="padding:5px 8px;font-size:0.84rem;width:100%" /></td>
+              <td><input type="color" class="mem-edit-col" value="${escapeHtml(m.color || '#3b82f6')}" style="height:32px;width:44px;padding:2px" /></td>
+              <td><button class="btn btn-sm btn-primary btn-save-mem">💾</button></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
     `;
+    box.querySelectorAll('.btn-save-mem').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const tr = btn.closest('tr');
+        const mid = parseInt(tr.dataset.memberId, 10);
+        try {
+          await this.plansDb.updateMember(mid, {
+            name: tr.querySelector('.mem-edit-name').value,
+            groupName: tr.querySelector('.mem-edit-grp').value,
+            color: tr.querySelector('.mem-edit-col').value
+          });
+          this.render();
+          this.showToast('✅ Membro aggiornato.');
+        } catch (e) { this.showToast('⚠️ ' + e.message, 4000); }
+      });
+    });
     document.getElementById('modalMembers').classList.add('open');
   }
 }
