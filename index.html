@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>EuroBudget Web 2026 — Famiglia Guaitini</title>
+  <title>Hub Casa Guaitini — Bilancio & Conti Famiglia</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="stylesheet" href="./styles.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.min.js"></script>
@@ -12,17 +12,15 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <span>💶 EuroBudget Web</span>
-      <span class="badge">SQLite + .BUD</span>
+    <div class="topbar-left">
+      <div class="brand">
+        <span>🏡 Casa Guaitini</span>
+        <span class="badge" id="activeModuleBadge">Bilancio</span>
+      </div>
+      <div class="module-switcher" id="moduleSwitcher" role="tablist" aria-label="Seleziona modulo"></div>
     </div>
 
-    <nav class="nav-tabs">
-      <button class="nav-tab active" data-view="day">📅 Conti del Giorno</button>
-      <button class="nav-tab" data-view="compute">📊 Calcoli & Grafici <kbd>Ctrl+K</kbd></button>
-      <button class="nav-tab" data-view="base">🏦 Dati di Base</button>
-      <button class="nav-tab" data-view="sync">☁️ Drive & Import/Export</button>
-    </nav>
+    <nav class="nav-tabs" id="navTabs"></nav>
 
     <div class="topbar-right">
       <span id="dbStatusBadge"><span class="status-dot"></span>Caricamento DB...</span>
@@ -309,6 +307,9 @@
       </div>
     </section>
 
+    <!-- ==================== VIEW 5: CONTI FAMIGLIA (MODULO SEPARATO) ==================== -->
+    <section id="view-plans" class="view"></section>
+
     <!-- ==================== VIEW 4: GOOGLE DRIVE SYNC & IMPORT/EXPORT ==================== -->
     <section id="view-sync" class="view">
       <div class="grid-2">
@@ -344,8 +345,12 @@
           <div id="driveAuthStatus" style="margin-top:12px;font-size:0.85rem;color:var(--muted)">Non connesso a Google Drive.</div>
 
           <div class="btn-row" style="margin-top:14px">
-            <button class="btn btn-success" id="btnDrivePull" disabled>⬇️ Carica DB da Drive</button>
-            <button class="btn btn-primary" id="btnDrivePush" disabled>⬆️ Salva DB su Drive</button>
+            <button class="btn btn-success" id="btnDrivePull" disabled>⬇️ Carica Bilancio</button>
+            <button class="btn btn-primary" id="btnDrivePush" disabled>⬆️ Salva Bilancio</button>
+          </div>
+          <div class="btn-row" style="margin-top:8px">
+            <button class="btn btn-sm btn-success" id="btnSyncPlansPull" disabled>⬇️ Carica Conti Famiglia</button>
+            <button class="btn btn-sm btn-primary" id="btnSyncPlansPush" disabled>⬆️ Salva Conti Famiglia</button>
           </div>
         </div>
 
@@ -369,6 +374,14 @@
           <div class="btn-row" style="margin-bottom:14px">
             <button class="btn btn-success" id="btnExportSqlite">⬇️ Scarica family_budget.sqlite</button>
             <button class="btn" id="btnExportLegacy2026">📤 Esporta 2026.bud + basedata.dat</button>
+          </div>
+
+          <div class="btn-row" style="margin-bottom:14px">
+            <button class="btn btn-sm btn-success" id="btnExportPlansSqlite">⬇️ Scarica family_plans.sqlite</button>
+            <label class="btn btn-sm" style="flex-direction:row;color:var(--text);cursor:pointer;">
+              🗄️ Apri family_plans.sqlite
+              <input type="file" id="inputImportPlansSqlite" accept=".sqlite,.db" style="display:none" />
+            </label>
           </div>
 
           <div id="importLog" style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:0.82rem;color:var(--muted);min-height:90px;white-space:pre-wrap;">Pronto per importare la cartella budget o un file SQLite.</div>

@@ -1,0 +1,7 @@
+services:
+  casa-guaitini-hub:
+    build: .
+    container_name: casa-guaitini-hub
+    restart: unless-stopped
+    ports:
+      - "8088:80"

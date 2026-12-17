@@ -6,11 +6,17 @@ import {
 } from './budParser.js';
 import { DriveSyncManager } from './driveSync.js';
 import { NotionSyncManager } from './notionSync.js';
+import { APP_MODULES } from './modules/registry.js';
+import { FamilyPlansDatabase, PLANS_DRIVE_FILENAME } from './modules/plansDb.js';
+import { FamilyPlansModule } from './modules/familyPlansModule.js';
 
 const db = new BudgetDatabase();
+const plansDb = new FamilyPlansDatabase();
 const drive = new DriveSyncManager();
 const notion = new NotionSyncManager();
+let plansModule = null;
 
+let currentModule = 'budget';
 let currentView = 'day';
 let currentDate = new Date().toISOString().slice(0, 10);
 let txMode = 'out'; // 'out' | 'in' | 'xfer'
@@ -45,12 +51,53 @@ function getItalianWeekday(dateISO) {
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
+function renderModuleSwitcher() {
+  const sw = $('moduleSwitcher');
+  if (!sw) return;
+  sw.innerHTML = APP_MODULES.map(m => `
+    <button type="button" class="module-pill ${m.id === currentModule ? 'active' : ''}" data-module="${m.id}" title="${m.subtitle}">
+      <span>${m.icon}</span><span>${m.name}</span>
+    </button>
+  `).join('');
+  sw.querySelectorAll('.module-pill').forEach(btn => {
+    btn.addEventListener('click', () => switchModule(btn.dataset.module));
+  });
+}
+
+function renderNavTabsForModule(mod) {
+  const nav = $('navTabs');
+  if (!nav || !mod) return;
+  nav.innerHTML = mod.views.map(v => `
+    <button class="nav-tab ${v.id === currentView ? 'active' : ''}" data-view="${v.id}">
+      ${v.label}${v.kbd ? ` <kbd>${v.kbd}</kbd>` : ''}
+    </button>
+  `).join('');
+  nav.querySelectorAll('.nav-tab').forEach(btn => {
+    btn.addEventListener('click', () => switchView(btn.dataset.view));
+  });
+}
+
+function switchModule(moduleId, targetView = null) {
+  const mod = APP_MODULES.find(m => m.id === moduleId) || APP_MODULES[0];
+  currentModule = mod.id;
+  if ($('activeModuleBadge')) $('activeModuleBadge').textContent = mod.name;
+  if ($('btnShowShortcuts')) $('btnShowShortcuts').style.display = mod.id === 'budget' ? '' : 'none';
+  renderModuleSwitcher();
+  const nextView = targetView && mod.views.some(v => v.id === targetView) ? targetView : mod.defaultView;
+  renderNavTabsForModule(mod);
+  switchView(nextView);
+  if (window.location.hash !== `#${mod.id}`) {
+    history.replaceState(null, '', `#${mod.id}`);
+  }
+}
+
 function switchView(viewName) {
   currentView = viewName;
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${viewName}`));
   document.querySelectorAll('.nav-tab').forEach(b => b.classList.toggle('active', b.dataset.view === viewName));
   if (viewName === 'compute') runCompute();
   if (viewName === 'base') renderBaseAccounts();
+  if (viewName === 'plans' && plansModule) plansModule.render();
 }
 
 function setTxMode(mode) {
@@ -543,10 +590,10 @@ async function main() {
     $('liveClock').textContent = new Date().toLocaleTimeString('it-IT');
   }, 1000);
 
-  // Navigazione tab
-  document.querySelectorAll('.nav-tab').forEach(btn => {
-    btn.addEventListener('click', () => switchView(btn.dataset.view));
-  });
+  // Navigazione modulare iniziale (supporta bookmark #plans o #budget)
+  const initialHash = (window.location.hash || '').replace('#', '');
+  const startMod = APP_MODULES.some(m => m.id === initialHash) ? initialHash : 'budget';
+  switchModule(startMod);
 
   // Modali
   $('btnShowShortcuts').addEventListener('click', () => $('modalShortcuts').classList.add('open'));
@@ -668,6 +715,19 @@ async function main() {
     downloadBlob(new Blob([bytes], { type: 'application/x-sqlite3' }), 'family_budget.sqlite');
     showToast('⬇️ File family_budget.sqlite scaricato.');
   });
+  $('btnExportPlansSqlite')?.addEventListener('click', () => {
+    const bytes = plansDb.exportBytes();
+    downloadBlob(new Blob([bytes], { type: 'application/x-sqlite3' }), PLANS_DRIVE_FILENAME);
+    showToast(`⬇️ File ${PLANS_DRIVE_FILENAME} scaricato.`);
+  });
+  $('inputImportPlansSqlite')?.addEventListener('change', async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const buf = new Uint8Array(await f.arrayBuffer());
+    await plansDb.loadFromBytes(buf);
+    if (plansModule) plansModule.render();
+    showToast(`✅ ${PLANS_DRIVE_FILENAME} caricato!`);
+  });
   $('btnExportLegacy2026').addEventListener('click', () => {
     const accs = db.getAccounts().map(a => ({ id: a.id, name: a.name, openedDate: a.opened_date, closedDate: a.closed_date, notes: a.notes }));
     const snaps = db.getAllYearlySnapshotsMap();
@@ -705,8 +765,11 @@ async function main() {
       $('btnDriveLogout').style.display = 'inline-flex';
       $('btnDrivePull').disabled = false;
       $('btnDrivePush').disabled = false;
+      if ($('btnSyncPlansPull')) $('btnSyncPlansPull').disabled = false;
+      if ($('btnSyncPlansPush')) $('btnSyncPlansPush').disabled = false;
+      if (plansModule) plansModule.onDriveAuthChanged();
       showToast('🔐 Autenticato! Caricamento dati da Drive...');
-      // Scarica automaticamente il DB da Drive al login
+      // Scarica automaticamente sia il Bilancio sia i Conti Famiglia da Drive al login
       try {
         const res = await drive.downloadDb();
         if (res) {
@@ -716,6 +779,7 @@ async function main() {
         } else {
           showToast('🔐 Autenticato su Google Drive (nessun DB salvato ancora nella cartella).');
         }
+        if (plansModule) await plansModule.pullFromDrive({ silent: true });
       } catch (pullErr) {
         showToast('🔐 Autenticato, ma errore nel caricamento DB: ' + pullErr.message, 5000);
       }
@@ -727,7 +791,12 @@ async function main() {
     $('btnDriveLogout').style.display = 'none';
     $('btnDrivePull').disabled = true;
     $('btnDrivePush').disabled = true;
+    if ($('btnSyncPlansPull')) $('btnSyncPlansPull').disabled = true;
+    if ($('btnSyncPlansPush')) $('btnSyncPlansPush').disabled = true;
+    if (plansModule) plansModule.onDriveAuthChanged();
   });
+  $('btnSyncPlansPull')?.addEventListener('click', () => plansModule?.pullFromDrive());
+  $('btnSyncPlansPush')?.addEventListener('click', () => plansModule?.pushToDrive());
   $('btnDrivePull').addEventListener('click', async () => {
     try {
       const res = await drive.downloadDb();
@@ -801,9 +870,25 @@ async function main() {
     } catch (e) { showToast('⚠️ ' + e.message, 5500); }
   });
 
-  // Init SQLite
+  // Init SQLite (Bilancio + Conti Famiglia su DB separati)
   try {
     await db.init();
+    await plansDb.init(db.SQL);
+    await plansDb.autoGenerateDueCharges();
+
+    plansModule = new FamilyPlansModule({
+      plansDb,
+      budgetDb: db,
+      drive,
+      showToast,
+      onBudgetChanged: () => {
+        populateSelects();
+        updateStatusBadge();
+        renderDayView();
+      }
+    });
+    plansModule.mount($('view-plans'));
+
     populateSelects();
     updateStatusBadge();
     renderDayView();

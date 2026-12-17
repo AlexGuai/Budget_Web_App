@@ -91,49 +91,49 @@ export class DriveSyncManager {
     return res;
   }
 
-  async findDbFile() {
+  async findNamedFile(fileName, storagePrefix = null) {
     const q = encodeURIComponent(
-      `name='${this.dbFileName.replace(/'/g, "\\'")}' and '${this.folderId}' in parents and trashed=false`
+      `name='${fileName.replace(/'/g, "\\'")}' and '${this.folderId}' in parents and trashed=false`
     );
     const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime,size,md5Checksum)&orderBy=modifiedTime desc`;
     const res = await this._fetchDrive(url);
     const data = await res.json();
     const file = data.files?.[0] || null;
-    if (file) {
-      this.fileId = file.id;
-      localStorage.setItem('eb_drive_file_id', file.id);
+    if (file && storagePrefix) {
+      localStorage.setItem(`${storagePrefix}_file_id`, file.id);
     }
     return file;
   }
 
-  async downloadDb() {
-    const meta = await this.findDbFile();
+  async downloadNamedDb(fileName, storagePrefix) {
+    const meta = await this.findNamedFile(fileName, storagePrefix);
     if (!meta) return null;
     const res = await this._fetchDrive(
       `https://www.googleapis.com/drive/v3/files/${meta.id}?alt=media`
     );
     const buf = new Uint8Array(await res.arrayBuffer());
-    this.lastModifiedTime = meta.modifiedTime;
-    localStorage.setItem('eb_drive_mtime', meta.modifiedTime);
+    localStorage.setItem(`${storagePrefix}_mtime`, meta.modifiedTime);
     return { bytes: buf, meta };
   }
 
-  // Controllo conflitto ottimistico prima di salvare!
-  async uploadDb(uint8Array, { force = false } = {}) {
-    const remote = await this.findDbFile();
+  // Controllo conflitto ottimistico per qualsiasi DB modulare nella stessa cartella Drive
+  async uploadNamedDb(fileName, uint8Array, storagePrefix, { force = false } = {}) {
+    const remote = await this.findNamedFile(fileName, storagePrefix);
+    const localKnownTime = localStorage.getItem(`${storagePrefix}_mtime`) || null;
 
-    if (remote && this.lastModifiedTime && remote.modifiedTime !== this.lastModifiedTime && !force) {
+    if (remote && localKnownTime && remote.modifiedTime !== localKnownTime && !force) {
       return {
         conflict: true,
+        fileName,
         remoteModifiedTime: remote.modifiedTime,
-        localKnownTime: this.lastModifiedTime
+        localKnownTime
       };
     }
 
     const boundary = '-------eurobudget_boundary_' + Date.now();
     const metadata = remote
-      ? { name: this.dbFileName }
-      : { name: this.dbFileName, parents: [this.folderId] };
+      ? { name: fileName }
+      : { name: fileName, parents: [this.folderId] };
 
     const metaPart = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`;
     const mediaHeader = `--${boundary}\r\nContent-Type: application/x-sqlite3\r\n\r\n`;
@@ -160,10 +160,33 @@ export class DriveSyncManager {
       body
     });
     const saved = await res.json();
-    this.fileId = saved.id;
-    this.lastModifiedTime = saved.modifiedTime;
-    localStorage.setItem('eb_drive_file_id', saved.id);
-    localStorage.setItem('eb_drive_mtime', saved.modifiedTime);
+    localStorage.setItem(`${storagePrefix}_file_id`, saved.id);
+    localStorage.setItem(`${storagePrefix}_mtime`, saved.modifiedTime);
     return { conflict: false, meta: saved };
+  }
+
+  async findDbFile() {
+    const file = await this.findNamedFile(this.dbFileName, 'eb_drive');
+    if (file) this.fileId = file.id;
+    return file;
+  }
+
+  async downloadDb() {
+    const res = await this.downloadNamedDb(this.dbFileName, 'eb_drive');
+    if (res) {
+      this.fileId = res.meta.id;
+      this.lastModifiedTime = res.meta.modifiedTime;
+    }
+    return res;
+  }
+
+  // Controllo conflitto ottimistico prima di salvare!
+  async uploadDb(uint8Array, { force = false } = {}) {
+    const res = await this.uploadNamedDb(this.dbFileName, uint8Array, 'eb_drive', { force });
+    if (!res.conflict && res.meta) {
+      this.fileId = res.meta.id;
+      this.lastModifiedTime = res.meta.modifiedTime;
+    }
+    return res;
   }
 }

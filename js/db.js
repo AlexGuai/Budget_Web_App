@@ -326,6 +326,7 @@ export class BudgetDatabase {
     const cleanCat = (category || 'Varie').trim();
     const cleanDesc = (description || '').trim() || cleanCat;
 
+    let insertedId = null;
     this.db.run('BEGIN TRANSACTION;');
     try {
       if (fromAccountId > 0 && toAccountId > 0) {
@@ -345,6 +346,7 @@ export class BudgetDatabase {
           INSERT INTO transactions (date, seq, amount_cents, description, category, from_account_id, to_account_id, linked_date, linked_seq, pair_id, receipt_url)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `, [dIn, seqIn, +absCents, cleanDesc, cleanCat, fromAccountId, toAccountId, dOut, seqOut, pairId, receiptUrl]);
+        insertedId = this._queryOne('SELECT last_insert_rowid() as id')?.id || null;
       } else if (fromAccountId > 0) {
         // Uscita
         const seq = this._nextSeqForDate(outDate);
@@ -352,6 +354,7 @@ export class BudgetDatabase {
           INSERT INTO transactions (date, seq, amount_cents, description, category, from_account_id, to_account_id, linked_date, linked_seq, pair_id, receipt_url)
           VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 0, NULL, ?)
         `, [outDate, seq, -absCents, cleanDesc, cleanCat, fromAccountId, receiptUrl]);
+        insertedId = this._queryOne('SELECT last_insert_rowid() as id')?.id || null;
       } else {
         // Entrata
         const seq = this._nextSeqForDate(inDate);
@@ -359,6 +362,7 @@ export class BudgetDatabase {
           INSERT INTO transactions (date, seq, amount_cents, description, category, from_account_id, to_account_id, linked_date, linked_seq, pair_id, receipt_url)
           VALUES (?, ?, ?, ?, ?, 0, ?, NULL, 0, NULL, ?)
         `, [inDate, seq, +absCents, cleanDesc, cleanCat, toAccountId, receiptUrl]);
+        insertedId = this._queryOne('SELECT last_insert_rowid() as id')?.id || null;
       }
       this.db.run('COMMIT;');
     } catch (e) {
@@ -366,6 +370,7 @@ export class BudgetDatabase {
       throw e;
     }
     await this.persist();
+    return { id: insertedId };
   }
 
   async deleteTransaction(txId) {
